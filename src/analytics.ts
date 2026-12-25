@@ -9,7 +9,7 @@ import type { Progress } from './game/progress';
 
 // PostHog project key: public by design (it can only send events), so it is safe in this repo.
 // Empty sends nothing.
-const KEY = '';
+const KEY = 'phc_x2DSrrNjecVCQyNmSjgu9amk3nuqpGoCV9yTNtdyVzpT';
 const HOST = 'https://us.i.posthog.com';
 const LIVE_HOST = 'hamishcundy.github.io';
 
@@ -123,6 +123,8 @@ function snapshot({ stats, progress }: GameState): Props {
     deepest_m: stats.deepest * METRES_PER_TILE,
     gorlab_hits: progress.gorlabHits,
     gorlab_defeated: progress.gorlabDefeated,
+    guams_hits: progress.guamsHits,
+    guams_defeated: progress.guamsDefeated,
     play_minutes: Math.round(progress.playTime / 60),
     trips: progress.trips,
     deaths: progress.deaths,

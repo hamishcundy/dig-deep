@@ -9,9 +9,17 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    id: 6,
+    id: 7,
     title: 'Play stats',
     notes: ['The game now sends anonymous play stats, like how deep you get, to help improve it. No names or emails. Turn it off in the pause menu.'],
+  },
+  {
+    id: 6,
+    title: 'Guams',
+    notes: [
+      'A dragon sleeps on a hoard of gold at the top of the sky. Each piece is worth $40,000, if you can take it.',
+      'Dynamite bounces off his armour. Watch for a weak spot.',
+    ],
   },
   {
     id: 5,

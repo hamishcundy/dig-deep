@@ -18,6 +18,7 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - `src/pod/Pod.ts`: movement, drilling (down, sideways, and up on sky blocks), bounce clouds.
 - `src/game/`: `PodStats` (money, cargo, upgrades, items, shattering), `save.ts` (the surface snapshot, rolled back on death), `progress.ts` (per-world state that survives death: Gorlab's wounds, sky open, totals).
 - `src/boss/Gorlab.ts` + `src/scenes/GorlabView.ts` / `gorlabArt.ts`: the boss at 600 m.
+- `src/boss/Guams.ts` + `guamsShape.ts` (pose geometry shared by art and hit boxes) + `guamsLines.ts` (his lines and the weak-spot tips), `src/scenes/GuamsView.ts` / `guamsArt.ts`: the dragon on his hoard at the top of the sky. His lair is built into the top rows by `World.buildLair`, and stamped onto saves without the `lair` flag.
 - `src/scenes/SkyEffects.ts`: blast-cloud fuses and chains, crumbling clouds, loose ore.
 - `src/scenes/terrainArt.ts`: the whole tileset drawn in code (dirt bands, ore grains, rocks, cloud styles).
 - `src/ui/`: HUD, panels, item bar. Buttons use `onTap` (`src/ui/tap.ts`), which needs press and release on the button: a finger lifted off the joystick must never press one.
@@ -36,7 +37,7 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - The project key (`phc_…`) in `KEY` is public by design: it can only send events. **Never commit a personal key (`phx_…`) or a project secret key (`phs_…`).**
 - Only the live host sends. Dev builds log `[stats]` events to the console. To check a local `npm run build && npm run preview`, set `localStorage['digdeep-stats-force'] = '1'` (events are tagged `tester`). `?tester` tags a device's play as the owner's or a tester's; `?tester=0` clears it.
 - localStorage: `digdeep-player` (random id), `digdeep-stats-off`, `digdeep-tester`, `digdeep-events` (unsent queue), `digdeep-stats-marks` (depth and height milestones sent, per world).
-- Events: `session_start`, `session_end` (tab hidden: the quit point), `depth_reached` / `height_reached` (every 50 m, once per world), `trip_end`, `death`, `upgrade_bought`, `item_bought`, `item_used`, `gorlab_woke`, `gorlab_hit`, `gorlab_defeated`, `new_game`. `session_start`, `trip_end`, `session_end` and `new_game` also set the player's save state on their PostHog person.
+- Events: `session_start`, `session_end` (tab hidden: the quit point), `depth_reached` / `height_reached` (every 50 m, once per world), `trip_end`, `death`, `upgrade_bought`, `item_bought`, `item_used`, `gorlab_woke`, `gorlab_hit`, `gorlab_defeated`, `guams_woke`, `guams_hit`, `guams_defeated`, `new_game`. `session_start`, `trip_end`, `session_end` and `new_game` also set the player's save state on their PostHog person.
 - New events: add a `track()` call. Keep it to moments that matter, and never send names, free text or the world cells.
 
 ## Backward compatibility: players' saves must survive every update
@@ -60,4 +61,5 @@ The game has loyal players with long-running saves. Every update must load their
 - After hot reload, import a module through its `?t=` URL (from `performance.getEntriesByType('resource')`) to get the app's instance.
 - The pane can't run service workers: test offline play with headless Chrome over CDP (`--remote-debugging-port`, `Network.emulateNetworkConditions`).
 - Sound can't be heard in the pane: render it with an `OfflineAudioContext`.
-- Gorlab and the sky need `digdeep-progress` set (`gorlabDefeated: true`) for a seed.
+- Gorlab and the sky need `digdeep-progress` set (`gorlabDefeated: true`) for a seed. Guams' state is in the same key (`guamsStirs`, `guamsAwake`, `guamsHits`, `guamsDefeated`). Leaving a page can write its own progress over a value you just set: also set it on the running scene (`game.scene.getScene('game').progress`) before reloading.
+- Tweens time themselves with the real clock, so when stepping frames by hand, fades and tweens barely move. Check them with the loop running in real time.
