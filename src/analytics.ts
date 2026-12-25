@@ -57,6 +57,7 @@ let stateSource: (() => GameState) | null = null;
 let marks = { seed: -1, depth: 0, height: 0 };
 let tripDeepest = 0;
 let tripHighest = 0;
+let metresNow = 0; // the pod's depth; negative is above the surface
 let sessionStart = Date.now();
 
 const live = import.meta.env.PROD && (location.hostname === LIVE_HOST || read(FORCE_KEY) === '1');
@@ -82,7 +83,7 @@ export function initAnalytics(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
-      track('session_end', { seconds: Math.round((hiddenAt - sessionStart) / 1000) });
+      track('session_end', { seconds: Math.round((hiddenAt - sessionStart) / 1000), metres: metresNow });
     } else if (hiddenAt && Date.now() - hiddenAt > NEW_SESSION_MS) {
       sessionId = uuid();
       sessionStart = Date.now();
@@ -138,6 +139,7 @@ export function track(event: string, props: Props = {}): void {
   if (!statsOn()) return;
   const properties: Props = {
     distinct_id: playerId,
+    $geoip_disable: true, // PostHog would otherwise work out the player's city from their IP address
     session: sessionId,
     release: RELEASES[0].id,
     touch: navigator.maxTouchPoints > 0,
@@ -164,6 +166,7 @@ export function track(event: string, props: Props = {}): void {
 // Called every frame with the pod's depth in metres (negative is above the surface).
 // Sends a milestone the first time each world passes every STEP_M down or up.
 export function position(seed: number, metres: number): void {
+  metresNow = metres;
   tripDeepest = Math.max(tripDeepest, metres);
   tripHighest = Math.max(tripHighest, -metres);
   if (marks.seed !== seed) marks = { seed, depth: 0, height: 0 };

@@ -34,6 +34,7 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 ## Analytics
 
 - `src/analytics.ts` sends anonymous play stats to PostHog (US) over its `/batch/` HTTP API, with no SDK. Players turn it off from the pause menu (`Share stats`); Global Privacy Control starts it off.
+- No location: the PostHog project discards IP addresses, and every event sets `$geoip_disable` because discarding the IP alone still stores the player's city.
 - The project key (`phc_…`) in `KEY` is public by design: it can only send events. **Never commit a personal key (`phx_…`) or a project secret key (`phs_…`).**
 - Only the live host sends. Dev builds log `[stats]` events to the console. To check a local `npm run build && npm run preview`, set `localStorage['digdeep-stats-force'] = '1'` (events are tagged `tester`). `?tester` tags a device's play as the owner's or a tester's; `?tester=0` clears it.
 - localStorage: `digdeep-player` (random id), `digdeep-stats-off`, `digdeep-tester`, `digdeep-events` (unsent queue), `digdeep-stats-marks` (depth and height milestones sent, per world).
