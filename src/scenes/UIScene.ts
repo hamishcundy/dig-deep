@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { ECONOMY, ITEMS, MAX_ITEM_SLOTS, METRES_PER_TILE, ORES, UPGRADES, type BuildingKind, type ItemKey, type UpgradeKey } from '../config';
 import { sound } from '../audio/sound';
+import { lastBackupAt, lastGood, movedBy, noteBackup, openCopy, pickBackupFile, playedGame, previousGame, replaceGame, saveBackupFile, type GameCopy } from '../game/backup';
+import { isSaving } from '../game/save';
 import { Joystick } from '../input/Joystick';
 import { Hud } from '../ui/Hud';
 import { ItemBar } from '../ui/ItemBar';
@@ -234,6 +236,7 @@ export class UIScene extends Phaser.Scene {
       buttons: [
         { label: 'Resume', onClick: resume },
         this.soundButton(() => this.showPause()),
+        { label: 'Backup', onClick: () => this.showBackup(() => this.showPause()) },
         { label: 'New game', onClick: () => this.confirmNewGame(() => this.showPause()) },
       ],
       onCancel: resume,
@@ -260,11 +263,12 @@ export class UIScene extends Phaser.Scene {
     this.showPanel({
       title: TITLE,
       big: true,
-      lines: [resumed ? 'Welcome back.' : 'Dig for ore. Sell it. Go deeper.'],
+      lines: [resumed ? 'Welcome back.' : 'Dig for ore. Sell it. Go deeper.', ...(isSaving() ? [] : ["This world is from a link, so it won't be saved."])],
       buttons: [
         { label: resumed ? 'Continue' : 'Play', onClick: play },
         { label: 'How to play', onClick: () => this.showHowTo(back) },
         ...(resumed ? [{ label: "What's new", onClick: () => this.showWhatsNew(RELEASES.slice(0, 3), back) }] : []),
+        { label: 'Backup', onClick: () => this.showBackup(back) },
         ...(resumed ? [{ label: 'New game', onClick: () => this.confirmNewGame(back) }] : []),
         this.soundButton(back),
         ...(install === 'prompt' ? [{ label: 'Install app', onClick: () => showInstallPrompt() }] : []),
@@ -281,7 +285,10 @@ export class UIScene extends Phaser.Scene {
   private showIosInstall(back: () => void): void {
     this.showPanel({
       title: 'Install app',
-      lines: ['Tap Share in your browser', '(in Safari it may be under ···),', 'then Add to Home Screen.'],
+      lines: [
+        'Tap Share in your browser (in Safari it may be under ···), then Add to Home Screen.',
+        ...(playedGame() ? ['The app starts a new game. To bring this one, save a backup file first, then load it in the app.'] : []),
+      ],
       buttons: [{ label: 'Got it', onClick: back }],
       onCancel: back,
     });
@@ -318,13 +325,106 @@ export class UIScene extends Phaser.Scene {
   }
 
   private confirmNewGame(back: () => void): void {
+    const played = playedGame();
+    const older = played && previousGame();
+    const kept = played && !openCopy(played) ? 'Your save is kept in Backup, for when it opens again.' : 'You can bring this one back from Backup.';
     this.showPanel({
       title: 'New game?',
-      lines: ['Cash, upgrades and this', 'world will be lost.'],
+      lines: [`Starts a new world. ${kept}`, ...(older ? [`It replaces the previous game kept there${cashOf(older)}.`] : [])],
       buttons: [
-        { label: 'Start new game', onClick: () => this.gameScene.newGame() },
+        { label: 'Start new game', onClick: () => this.gameScene.newGame() || this.showStorageFull(back) },
         { label: 'Back', onClick: back },
       ],
+      onCancel: back,
+    });
+  }
+
+  // Shown instead of the title when there is a save but it won't open. Nothing
+  // is saved until the player picks, so the save stays as it was.
+  showSaveProblem(): void {
+    const back = () => this.showSaveProblem();
+    const good = lastGood();
+    this.showPanel({
+      title: "Save didn't load",
+      lines: ["Your save is kept, but this version can't open it. Use a backup, or start a new game for now."],
+      buttons: [
+        ...(good && openCopy(good) ? [{ label: 'Use last good copy', onClick: () => this.confirmLoad(good, 'Use this copy?', 'Use this copy', back) }] : []),
+        { label: 'Load backup file', onClick: () => this.loadBackupFile(back) },
+        { label: 'Start new game', onClick: () => this.confirmNewGame(back) },
+      ],
+    });
+  }
+
+  private showBackup(back: () => void): void {
+    const again = () => this.showBackup(back);
+    const playing = playedGame() !== null;
+    const previous = previousGame();
+    const at = lastBackupAt();
+    this.showPanel({
+      title: 'Backup',
+      lines: playing
+        ? ['Save a backup file of your last stop at the surface. Load it on any device to carry on.', ['Last backup', at === null ? 'Never' : daysAgo(at)]]
+        : ['Load a backup file to carry on a game from another device.'],
+      buttons: [
+        ...(playing ? [{ label: 'Save backup file', onClick: () => void saveBackupFile().then((saved) => saved && this.panel.title === 'Backup' && again()) }] : []),
+        { label: 'Load backup file', onClick: () => this.loadBackupFile(again) },
+        ...(previous ? [this.previousButton(previous, again)] : []),
+        { label: 'Back', onClick: back },
+      ],
+      onCancel: back,
+    });
+  }
+
+  private previousButton(previous: GameCopy, back: () => void): PanelButton {
+    const save = openCopy(previous);
+    if (!save) return { label: 'Previous game', detail: "Can't open", disabled: true };
+    return { label: 'Previous game', detail: `$${save.stats.money.toLocaleString()}`, onClick: () => this.confirmLoad(previous, 'Previous game', 'Play this game', back) };
+  }
+
+  private loadBackupFile(back: () => void): void {
+    pickBackupFile((copy) => {
+      if (copy) return this.confirmLoad(copy, 'Load backup?', 'Load backup', back, () => noteBackup(copy));
+      this.showPanel({
+        title: "Couldn't load file",
+        lines: ["It isn't a Dig Deep backup, or this version can't open it."],
+        buttons: [{ label: 'Back', onClick: back }],
+        onCancel: back,
+      });
+    });
+  }
+
+  // What's in a copy, and what happens to the game it takes over from.
+  private confirmLoad(copy: GameCopy, title: string, action: string, back: () => void, loaded?: () => void): void {
+    const { money, deepest } = openCopy(copy)!.stats;
+    const moved = movedBy(copy);
+    const older = moved && previousGame();
+    const load = () => {
+      if (!replaceGame(copy)) return this.showStorageFull(back);
+      loaded?.();
+      this.gameScene.reload();
+    };
+    this.showPanel({
+      title,
+      lines: [
+        ['Saved', when(copy.at)],
+        ['Cash', `$${money.toLocaleString()}`],
+        ['Deepest', `${deepest * METRES_PER_TILE} m`],
+        ...(moved ? ['Your current game moves to Previous game.'] : []),
+        ...(older && older.save !== copy.save ? [`It replaces the one kept there${cashOf(older)}.`] : []),
+      ],
+      buttons: [
+        { label: action, onClick: load },
+        { label: 'Back', onClick: back },
+      ],
+      onCancel: back,
+    });
+  }
+
+  private showStorageFull(back: () => void): void {
+    this.showPanel({
+      title: 'Not enough space',
+      lines: ["The browser has no room to keep both games, so nothing was changed."],
+      buttons: [{ label: 'Back', onClick: back }],
       onCancel: back,
     });
   }
@@ -364,4 +464,19 @@ export class UIScene extends Phaser.Scene {
       ],
     });
   }
+}
+
+function cashOf(copy: GameCopy): string {
+  const save = openCopy(copy);
+  return save ? ` ($${save.stats.money.toLocaleString()})` : '';
+}
+
+function when(at: number): string {
+  return new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+function daysAgo(at: number): string {
+  const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(Date.now()) - midnight(at)) / 86_400_000);
+  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days} days ago`;
 }

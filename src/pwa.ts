@@ -68,7 +68,7 @@ function isInstalled(): boolean {
 }
 
 // iPads report themselves as Macs, but Macs don't have touch screens.
-function isIos(): boolean {
+export function isIos(): boolean {
   const ua = navigator.userAgent;
   return /iPhone|iPad|iPod/.test(ua) || (ua.includes('Macintosh') && navigator.maxTouchPoints > 1);
 }

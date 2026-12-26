@@ -5,8 +5,9 @@ import { Guams, type GuamsBlast } from '../boss/Guams';
 import { LINES, SPEECH_COLOR, TIP_COLOR, TIPS } from '../boss/guamsLines';
 import { BUILDINGS, DYNAMITE_RADIUS, EARTHQUAKE, FALL, FUEL, GORLAB, GUAMS, METRES_PER_TILE, ORES, PHYSICS, SKY, SPAWN_COL, TILE, VIEW, WORLD, type BuildingDef, type ItemKey } from '../config';
 import { PodStats } from '../game/PodStats';
-import { clearProgress, loadProgress, saveProgress, type Progress } from '../game/progress';
-import { clearSave, loadSave, writeSave } from '../game/save';
+import { keepLastGood, replaceGame } from '../game/backup';
+import { loadProgress, saveProgress, type Progress } from '../game/progress';
+import { loadSave, stopSaving, writeSave } from '../game/save';
 import { Controls } from '../input/Controls';
 import { Pod, type DugTile, type Stick } from '../pod/Pod';
 import { World } from '../world/World';
@@ -72,14 +73,17 @@ export class GameScene extends Phaser.Scene {
     makeTextures(this);
     // Resume the saved game unless the URL asks for a specific world.
     const urlSeed = readUrlSeed();
-    const save = urlSeed === null ? loadSave() : null;
+    const loaded = urlSeed === null ? loadSave() : null;
+    const failed = loaded === 'failed';
+    const save = failed ? null : loaded;
+    // Never write over a save that won't open, or over the player's own game with a world from the URL.
+    if (failed || urlSeed !== null) stopSaving();
     this.world = new World(save?.seed ?? urlSeed ?? Math.floor(Math.random() * 1e9));
     // A save from before the sky opened up has fewer rows: its cells line up with the
     // bottom of the world, and the new sky stays as generated.
-    const skyRowsAdded = save ? this.world.cells.length - save.cells.length : -1;
-    const resumed = save !== null && skyRowsAdded >= 0 && skyRowsAdded % this.world.cols === 0;
+    const resumed = save !== null;
     if (resumed) {
-      this.world.cells.set(save.cells, skyRowsAdded);
+      this.world.cells.set(save.cells, this.world.cells.length - save.cells.length);
       this.world.carveCavern(); // saves from before Gorlab's cavern existed
       if (!save.lair) this.world.buildLair(); // saves from before Guams' lair: those rows were empty
     }
@@ -112,6 +116,7 @@ export class GameScene extends Phaser.Scene {
       collect: (ore, x, y) => this.collectLoose(ore, x, y),
       exploded: (x, y) => this.onCloudBlast(x, y),
     });
+    if (resumed) keepLastGood(); // it opened, so keep a copy before saving over it
     this.takeSnapshot();
 
     const cam = this.cameras.main;
@@ -124,7 +129,8 @@ export class GameScene extends Phaser.Scene {
     this.ui = this.scene.get('ui') as UIScene;
     this.ui.events.once('create', () => {
       this.controls = new Controls(this, this.ui.joystick);
-      this.ui.showTitle(resumed);
+      if (failed) this.ui.showSaveProblem();
+      else this.ui.showTitle(resumed);
     });
     this.game.events.on(Phaser.Core.Events.HIDDEN, () => this.pause()); // e.g. switching apps on a phone
   }
@@ -595,6 +601,8 @@ export class GameScene extends Phaser.Scene {
 
   startPlaying(): void {
     this.mode = 'play';
+    // Ask the browser not to clear the save when the device runs low on space.
+    navigator.storage?.persist?.().catch(() => {}); // refused or unsupported: saved as before
   }
 
   // Leaving a building. Once the pod has been deep enough, this can set off an earthquake.
@@ -639,9 +647,15 @@ export class GameScene extends Phaser.Scene {
     this.mode = 'play';
   }
 
-  newGame(): void {
-    clearSave();
-    clearProgress();
+  // Moves this game to Previous game and starts another. False if there's no room to keep it.
+  newGame(): boolean {
+    if (!replaceGame(null)) return false;
+    this.reload();
+    return true;
+  }
+
+  // Load whatever is in storage now.
+  reload(): void {
     const url = new URL(location.href);
     url.searchParams.delete('seed');
     location.href = url.toString();

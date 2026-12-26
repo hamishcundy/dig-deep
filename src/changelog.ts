@@ -9,6 +9,15 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: 7,
+    title: 'Backups',
+    notes: [
+      'Save your game to a file and load it on any device. See Backup on the title screen or pause menu.',
+      'New game now keeps your old game. Bring it back from Backup.',
+      'A save that fails to load is now kept, not replaced by a new game.',
+    ],
+  },
+  {
     id: 6,
     title: 'Guams',
     notes: [
