@@ -21,6 +21,8 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - `src/boss/Guams.ts` + `guamsShape.ts` (pose geometry shared by art and hit boxes) + `guamsLines.ts` (his lines and the weak-spot tips), `src/scenes/GuamsView.ts` / `guamsArt.ts`: the dragon on his hoard at the top of the sky. His lair is built into the top rows by `World.buildLair`, and stamped onto saves without the `lair` flag.
 - `src/scenes/SkyEffects.ts`: blast-cloud fuses and chains, crumbling clouds, loose ore.
 - `src/scenes/terrainArt.ts`: the whole tileset drawn in code (dirt bands, ore grains, rocks, cloud styles).
+- `src/scenes/SpaceScene.ts`: the space level. It runs while `GameScene` sleeps and shares its stats, progress and save (`GameScene.space` is set while the pod is up there). `src/scenes/Level.ts` is what the interface calls on either scene.
+- `src/space/`: `config.ts` (all space tuning except upgrades, items and ore prices), `Field` (the 250 × 250 cells, belts, station, regrowth, and its save format), `SpacePod` (zero-gravity flight and drilling, no Phaser), `Hazards` (meteoroids, solar flares and gravity wells, no Phaser) drawn by `HazardView`, other views and art. Not built yet: the boss Grob.
 - `src/ui/`: HUD, panels, item bar. Buttons use `onTap` (`src/ui/tap.ts`), which needs press and release on the button: a finger lifted off the joystick must never press one.
 - `src/audio/sound.ts`: all sound, synthesised with Web Audio.
 - `public/sw.js` + `src/pwa.ts`: offline cache and home-screen install.
@@ -30,6 +32,7 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - `digdeep-save` (surface snapshot, version 1), `digdeep-progress` (per seed), `digdeep-muted`, `digdeep-seen` (What's New).
 - `src/game/backup.ts` keeps copies as raw stored strings: `digdeep-lastgood` (made each time a save loads fine) and `digdeep-previous` (the game replaced by New game or a loaded backup). `digdeep-backup-at` is when a backup file was last saved. Replace the current game only through `replaceGame`, which keeps the old one.
 - A save that won't open is never written over: `loadSave` returns `'failed'`, `stopSaving()` turns off all save and progress writes until the page reloads, and the player sees "Save didn't load".
+- `space` and `inSpace` in the save hold the asteroid field and whether the last stop was the station. Both are missing until the first flight. Damaged field data makes the whole save count as failed, so it's kept.
 - `?seed=123` ignores the save and saves nothing (progress still loads for that seed).
 
 ## Backward compatibility: players' saves must survive every update
@@ -39,6 +42,7 @@ The game has loyal players with long-running saves. Every update must load their
 - **Never bump `VERSION` in `save.ts`.** `parseSave` refuses any other version, which locks every player out of their save and their backup files. Add fields instead.
 - **New fields get defaults on load** (`?? 0`, merge over `new PodStats()`), the way `deepest`, `levels`, `items` and the sky ore cargo are handled. Never assume a field exists.
 - **Never renumber or reuse tile ids or ore order.** Cells and cargo are stored by index. Add new tiles and ores at the end.
+- **Space cells** are stored by id too (`Cell` in `src/space/Field.ts`: low 5 bits the kind, next 2 the belt), and asteroids by position. `reserved` in each field marks the gravity wells and a place kept clear for Grob, so he can be added to fields already in play. The station is stamped onto every field on load.
 - **World layout:** the column count can't change. Rows can only be added, and loading lines old cells up with the bottom of the world (see `GameScene.create`). If the cell count doesn't fit, the save won't open, so test any layout change against an old save.
 - **New world features in old worlds:** a saved world keeps its saved cells, so anything generated into the world (like Gorlab's cavern, `carveCavern`) has to be stamped onto loaded saves too, or old players never see it.
 - **Removed items or upgrades:** loading filters out unknown keys. Removing one takes it from players: decide what they get back.
@@ -53,5 +57,6 @@ The game has loyal players with long-running saves. Every update must load their
 - After hot reload, import a module through its `?t=` URL (from `performance.getEntriesByType('resource')`) to get the app's instance.
 - The pane can't run service workers: test offline play with headless Chrome over CDP (`--remote-debugging-port`, `Network.emulateNetworkConditions`).
 - Sound can't be heard in the pane: render it with an `OfflineAudioContext`.
+- `?space` starts beside the rocket with Guams beaten and a well-equipped pod, and saves nothing. For a phone on the same Wi-Fi, use the Mac's address.
 - Gorlab and the sky need `digdeep-progress` set (`gorlabDefeated: true`) for a seed. Guams' state is in the same key (`guamsStirs`, `guamsAwake`, `guamsHits`, `guamsDefeated`). Leaving a page can write its own progress over a value you just set: also set it on the running scene (`game.scene.getScene('game').progress`) before reloading.
 - Tweens time themselves with the real clock, so when stepping frames by hand, fades and tweens barely move. Check them with the loop running in real time.

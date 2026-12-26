@@ -59,7 +59,7 @@ export function cloudStyle(tile: number): number {
 export function cloudColor(style: number): number {
   return parseInt(CLOUD_STYLES[style].mid.slice(1), 16);
 }
-const GEMS = new Set(['Emerald', 'Ruby', 'Diamond']);
+const GEMS = new Set(['Emerald', 'Ruby', 'Diamond', 'Comet Glass', 'Nebulite', 'Dark Matter']);
 
 const css = (c: number, a = 1) => `rgba(${(c >> 16) & 255},${(c >> 8) & 255},${c & 255},${a})`;
 const mix = (c: number, d: number, t: number) => {
@@ -441,9 +441,10 @@ const METAL_LOOK: Record<string, MetalLook> = {
   'Silver Lining': { glint: 0.3 },
   Stormglass: { glint: 0.25 },
   Sunstone: { glint: 0.25 },
+  Iridium: { glint: 0.16 },
 };
 
-function drawOre(ctx: CanvasRenderingContext2D, x: number, y: number, i: number, rand: () => number) {
+export function drawOre(ctx: CanvasRenderingContext2D, x: number, y: number, i: number, rand: () => number) {
   const ore = ORES[i];
   if (ore.hoard) drawHoard(ctx, x, y, rand);
   else if (ore.name === 'Stardust') drawStars(ctx, x, y, rand);

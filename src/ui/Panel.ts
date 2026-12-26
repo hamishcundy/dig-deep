@@ -14,6 +14,7 @@ export interface PanelButton {
 export interface PanelSpec {
   title: string;
   lines: (string | [string, string])[]; // a pair is a label and a right-aligned value; long strings wrap
+  image?: string; // texture key, drawn square across the panel under the lines
   buttons: PanelButton[];
   onCancel?: () => void; // Esc
   plain?: boolean; // no highlighted button, and Enter does nothing
@@ -60,7 +61,9 @@ export class Panel {
     const pw = Math.min(360, width - 32);
     const titleH = spec.big ? 64 : 38;
     const lines = spec.lines.flatMap((line): PanelSpec['lines'] => (typeof line === 'string' ? wrap(line, pw - PAD * 2) : [line]));
-    const ph = PAD * 2 + titleH + lines.length * LINE_H + GAP + spec.buttons.length * (BUTTON_H + GAP);
+    const imageSize = spec.image ? pw - PAD * 2 : 0;
+    const imageH = imageSize && imageSize + GAP;
+    const ph = PAD * 2 + titleH + lines.length * LINE_H + imageH + GAP + spec.buttons.length * (BUTTON_H + GAP);
 
     // Content is laid out from the panel's top-left, then scaled down if the screen is short (phone landscape).
     const content: Phaser.GameObjects.GameObject[] = [
@@ -77,7 +80,8 @@ export class Panel {
       if (right) content.push(s.add.text(pw - PAD, y, right, textStyle(24)).setOrigin(1, 0));
       y += LINE_H;
     }
-    y += GAP;
+    if (spec.image) content.push(s.add.image(PAD, y + GAP / 2, spec.image).setOrigin(0).setDisplaySize(imageSize, imageSize));
+    y += imageH + GAP;
 
     const primary = spec.plain ? undefined : spec.buttons.find((b) => !b.disabled);
     for (const b of spec.buttons) {
@@ -92,7 +96,12 @@ export class Panel {
       if (!b.disabled && b.onClick) onTap(rect.setInteractive({ useHandCursor: true }), () => press(b.onClick!));
       content.push(rect, text);
       if (b.icon) content.push(s.add.image(PAD * 2 + 12, y + BUTTON_H / 2, b.icon).setScale(1.5).setAlpha(b.disabled ? 0.4 : 1));
-      if (b.detail) content.push(s.add.text(pw - PAD * 2, y + BUTTON_H / 2, b.detail, textStyle(26, color)).setOrigin(1, 0.5));
+      if (b.detail) {
+        const detail = s.add.text(pw - PAD * 2, y + BUTTON_H / 2, b.detail, textStyle(26, color)).setOrigin(1, 0.5);
+        const room = (pw - PAD * 2 - labelX) / (text.width + detail.width + 10); // a long label and price shrink to fit
+        if (room < 1) [text, detail].forEach((t) => t.setScale(room));
+        content.push(detail);
+      }
       y += BUTTON_H + GAP;
     }
 

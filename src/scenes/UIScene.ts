@@ -1,17 +1,21 @@
 import Phaser from 'phaser';
-import { ECONOMY, ITEMS, MAX_ITEM_SLOTS, METRES_PER_TILE, ORES, UPGRADES, type BuildingKind, type ItemKey, type UpgradeKey } from '../config';
+import { ECONOMY, FUEL, ITEMS, MAX_ITEM_SLOTS, METRES_PER_TILE, ORES, UPGRADES, type ItemKey, type UpgradeKey } from '../config';
 import { sound } from '../audio/sound';
 import { lastBackupAt, lastGood, movedBy, noteBackup, openCopy, pickBackupFile, playedGame, previousGame, replaceGame, saveBackupFile, type GameCopy } from '../game/backup';
 import { isSaving } from '../game/save';
 import { Joystick } from '../input/Joystick';
 import { Hud } from '../ui/Hud';
 import { ItemBar } from '../ui/ItemBar';
+import { ScanArrows } from '../ui/ScanArrows';
+import { BELTS, SPACE_ORES } from '../space/config';
+import type { BayKind } from '../space/Field';
 import { markReleasesSeen, RELEASES, unseenReleases, type Release } from '../changelog';
 import { installOption, onInstallChange, showInstallPrompt } from '../pwa';
 import { Panel, type PanelButton, type PanelSpec } from '../ui/Panel';
 import { onTap } from '../ui/tap';
 import { textStyle } from '../ui/theme';
 import type { GameScene } from './GameScene';
+import type { Level } from './Level';
 
 const PAUSED = 'Paused';
 const TITLE = 'Dig Deep';
@@ -23,6 +27,9 @@ export class UIScene extends Phaser.Scene {
   private panel!: Panel;
   private glow!: Phaser.GameObjects.Image;
   private itemBar!: ItemBar;
+  private scanArrows!: ScanArrows;
+  private threatMarks!: Phaser.GameObjects.Text[];
+  private countdownText!: Phaser.GameObjects.Text;
   private checkedWhatsNew = false;
 
   constructor() {
@@ -33,6 +40,11 @@ export class UIScene extends Phaser.Scene {
     return this.scene.get('game') as GameScene;
   }
 
+  // Where the pod is: Earth or space.
+  private get level(): Level {
+    return this.gameScene.space ?? this.gameScene;
+  }
+
   create(): void {
     this.input.addPointer(2);
     this.joystick = new Joystick(this);
@@ -40,12 +52,15 @@ export class UIScene extends Phaser.Scene {
     this.panel = new Panel(this);
     this.makePauseButton();
     this.makeGlow();
-    this.itemBar = new ItemBar(this, (slot) => this.gameScene.useItem(slot));
+    this.itemBar = new ItemBar(this, (slot) => this.level.useItem(slot));
+    this.scanArrows = new ScanArrows(this);
+    this.threatMarks = [0, 1, 2, 3, 4].map(() => this.add.text(0, 0, '!', textStyle(56, '#ff3b3b')).setOrigin(0.5).setStroke('#ffffff', 6).setVisible(false));
+    this.countdownText = this.add.text(0, 0, '', textStyle(110)).setOrigin(0.5).setStroke('#000000', 10);
 
     const kb = this.input.keyboard!;
-    kb.on('keydown-ESC', () => (this.panel.open ? this.panel.cancel() : this.gameScene.pause()));
-    kb.on('keydown-P', () => (this.panel.title === PAUSED ? this.panel.cancel() : this.gameScene.pause()));
-    ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE'].slice(0, MAX_ITEM_SLOTS).forEach((k, slot) => kb.on(`keydown-${k}`, () => this.gameScene.useItem(slot)));
+    kb.on('keydown-ESC', () => (this.panel.open ? this.panel.cancel() : this.level.pause()));
+    kb.on('keydown-P', () => (this.panel.title === PAUSED ? this.panel.cancel() : this.level.pause()));
+    ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE'].slice(0, MAX_ITEM_SLOTS).forEach((k, slot) => kb.on(`keydown-${k}`, () => this.level.useItem(slot)));
   }
 
   // Top right, under the cash. Mostly for touch; desktop also has Esc and P.
@@ -55,13 +70,13 @@ export class UIScene extends Phaser.Scene {
       this.add.rectangle(-5, 0, 4, 14, 0xffffff),
       this.add.rectangle(5, 0, 4, 14, 0xffffff),
     ]);
-    onTap(button.setSize(36, 36).setInteractive({ useHandCursor: true }), () => this.gameScene.pause());
+    onTap(button.setSize(36, 36).setInteractive({ useHandCursor: true }), () => this.level.pause());
     const layout = () => button.setPosition(this.scale.width - 30, 58);
     layout();
     this.scale.on('resize', layout);
   }
 
-  // Red glow around the screen edges, pulsing while fuel is critical.
+  // Red glow around the screen edges, pulsing while fuel or air is critical.
   private makeGlow(): void {
     const size = 64;
     const tex = this.textures.createCanvas('glow', size, size)!;
@@ -80,11 +95,44 @@ export class UIScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    const { pod, world, stats, fuelMark, fuelState } = this.gameScene;
-    const depth = pod.row - world.surfaceRow + 1; // negative above the surface
-    this.hud.update(stats, fuelMark, fuelState, depth * METRES_PER_TILE, time, delta / 1000);
+    const { gameScene: game, level } = this;
+    const { stats } = level;
+    const { space } = game;
+    const { fuelMark, fuelState } = space ?? game;
+    const airTank = stats.value('air');
+    this.hud.update(
+      {
+        stats,
+        fuel: { share: stats.fuel / stats.fuelCapacity, mark: fuelMark / stats.fuelCapacity, state: fuelState },
+        ...(space
+          ? { space: { air: { share: space.air / airTank, mark: space.airMark / airTank, state: space.airState }, home: space.home } }
+          : { depth: (game.pod.row - game.world.surfaceRow + 1) * METRES_PER_TILE }),
+      },
+      time,
+      delta / 1000,
+    );
     this.itemBar.update(stats.items, stats.itemSlots);
-    this.glow.setVisible(fuelState === 'critical').setAlpha(0.7 + 0.3 * Math.sin(time / 180));
+    this.scanArrows.update(space?.scan ?? []);
+    this.markThreats(space?.threats ?? [], time);
+    const critical = fuelState === 'critical' || space?.airState === 'critical';
+    this.glow.setVisible(critical).setAlpha(0.7 + 0.3 * Math.sin(time / 180));
+  }
+
+  // A flashing "!" at the edge of the screen where each meteoroid will come in.
+  private markThreats(threats: readonly { x: number; y: number }[], time: number): void {
+    const { width, height } = this.scale;
+    const inset = (at: number, size: number) => Phaser.Math.Clamp(at * size, 28, size - 28);
+    this.threatMarks.forEach((mark, i) => {
+      const t = threats[i];
+      mark.setVisible(!!t && Math.floor(time / 130) % 3 !== 0);
+      if (t) mark.setPosition(inset(t.x, width), inset(t.y, height));
+    });
+  }
+
+  // Seconds of life left once the air is gone, or null to hide it.
+  countdown(seconds: number | null): void {
+    const { width, height } = this.scale;
+    this.countdownText.setText(seconds === null ? '' : `${seconds}`).setPosition(width / 2, height * 0.32);
   }
 
   // A big flashing "!" and a message, while the game camera shakes.
@@ -112,7 +160,7 @@ export class UIScene extends Phaser.Scene {
 
   // World position (px) of a just-collected ore, for the fly-to-cargo effect.
   oreCollected(oreIndex: number, worldX: number, worldY: number): void {
-    const cam = this.gameScene.cameras.main;
+    const cam = (this.gameScene.space ?? this.gameScene).cameras.main;
     const x = (worldX - cam.worldView.x) * cam.zoom;
     const y = (worldY - cam.worldView.y) * cam.zoom;
     this.hud.flyToCargo(`ore${oreIndex}`, x, y);
@@ -128,8 +176,9 @@ export class UIScene extends Phaser.Scene {
     this.joystick.setEnabled(true);
   }
 
-  showBuilding(kind: BuildingKind): void {
-    const game = this.gameScene;
+  showBuilding(kind: BayKind): void {
+    const game = this.level;
+    const place = this.gameScene.space ? 'space' : 'earth';
     const s = game.stats;
     const close = () => {
       this.hidePanel();
@@ -138,7 +187,16 @@ export class UIScene extends Phaser.Scene {
     const closeButton: PanelButton = { label: 'Close', onClick: close };
     const refresh = () => this.showBuilding(kind);
 
-    if (kind === 'fuel') {
+    if (kind === 'rocket') {
+      const ready = s.fuel >= FUEL.minSnapshot;
+      const label = place === 'space' ? 'Fly to Earth' : 'Fly to the station';
+      this.showPanel({
+        title: 'Rocket',
+        lines: [place === 'space' ? 'Flies back to the surface.' : 'Flies to a space station in the asteroid belts. You can fly back any time.', ...(ready ? [] : ['Buy some fuel first.'])],
+        buttons: [{ label, disabled: !ready, onClick: () => (this.hidePanel(), game.launchRocket()) }, closeButton],
+        onCancel: close,
+      });
+    } else if (kind === 'fuel') {
       const need = s.fuelCapacity - s.fuel;
       const q = s.fuelQuote();
       let buy: PanelButton;
@@ -172,7 +230,8 @@ export class UIScene extends Phaser.Scene {
         onCancel: close,
       });
     } else if (kind === 'shop') {
-      const keys = (Object.keys(UPGRADES) as UpgradeKey[]).filter((key) => s.skyOpen || !UPGRADES[key].skyOnly);
+      const keys = (Object.keys(UPGRADES) as UpgradeKey[]).filter((key) => (s.skyOpen || !UPGRADES[key].skyOnly) && (UPGRADES[key].only ?? place) === place);
+      if (place === 'space') keys.sort((a, b) => Number(UPGRADES[b].only === 'space') - Number(UPGRADES[a].only === 'space')); // new here, so first
       const buttons = keys.map((key): PanelButton => {
         const { name, format } = UPGRADES[key];
         const price = s.upgradePrice(key);
@@ -201,7 +260,7 @@ export class UIScene extends Phaser.Scene {
         fix = { label, detail: `$${q.cost}`, onClick: () => (s.repair(), sound.repair(), refresh()) };
       }
       // Supplies: single-use items for the slots on the item bar.
-      const keys = Object.keys(ITEMS) as ItemKey[];
+      const keys = (Object.keys(ITEMS) as ItemKey[]).filter((key) => (ITEMS[key].only ?? place) === place);
       const supplies = keys.map((key): PanelButton => {
         const price = s.itemPrice(key);
         const detail = `$${price.toLocaleString()}`;
@@ -224,7 +283,8 @@ export class UIScene extends Phaser.Scene {
   }
 
   showPause(): void {
-    const game = this.gameScene;
+    const game = this.level;
+    const back = () => this.showPause();
     const resume = () => {
       this.hidePanel();
       game.resume();
@@ -235,15 +295,27 @@ export class UIScene extends Phaser.Scene {
       lines: touch ? ['Drag on the left to move'] : [['Move', 'arrows or WASD'], ['Pause', 'Esc or P']],
       buttons: [
         { label: 'Resume', onClick: resume },
-        this.soundButton(() => this.showPause()),
-        { label: 'Backup', onClick: () => this.showBackup(() => this.showPause()) },
-        { label: 'New game', onClick: () => this.confirmNewGame(() => this.showPause()) },
+        ...(this.gameScene.space ? [{ label: 'Map', onClick: () => this.showMap(back) }] : []),
+        this.soundButton(back),
+        { label: 'Backup', onClick: () => this.showBackup(back) },
+        { label: 'New game', onClick: () => this.confirmNewGame(back) },
       ],
       onCancel: resume,
     });
   }
 
-  // Shown on load, over the surface. Enter or the first button starts play.
+  // The asteroid field, as far as it's been explored.
+  private showMap(back: () => void): void {
+    this.showPanel({
+      title: 'Map',
+      lines: BELTS.map((b): [string, string] => [b.name, b.ores.flatMap((n, i) => (n ? [SPACE_ORES[i].name] : [])).slice(-2).join(', ')]),
+      image: this.gameScene.space!.map(),
+      buttons: [{ label: 'Back', onClick: back }],
+      onCancel: back,
+    });
+  }
+
+  // Shown on load, over the surface or the station. Enter or the first button starts play.
   showTitle(resumed: boolean): void {
     // After an update, a returning player sees what's new first (once per load).
     if (!this.checkedWhatsNew) {
@@ -254,7 +326,7 @@ export class UIScene extends Phaser.Scene {
     }
     const play = () => {
       this.hidePanel();
-      this.gameScene.startPlaying();
+      this.level.startPlaying();
     };
     const back = () => this.showTitle(resumed);
     // The install button comes and goes as the browser offers it.
@@ -363,7 +435,7 @@ export class UIScene extends Phaser.Scene {
     this.showPanel({
       title: 'Backup',
       lines: playing
-        ? ['Save a backup file of your last stop at the surface. Load it on any device to carry on.', ['Last backup', at === null ? 'Never' : daysAgo(at)]]
+        ? [`Save a backup file of your last stop at the ${this.gameScene.space ? 'station' : 'surface'}. Load it on any device to carry on.`, ['Last backup', at === null ? 'Never' : daysAgo(at)]]
         : ['Load a backup file to carry on a game from another device.'],
       buttons: [
         ...(playing ? [{ label: 'Save backup file', onClick: () => void saveBackupFile().then((saved) => saved && this.panel.title === 'Backup' && again()) }] : []),
@@ -439,25 +511,25 @@ export class UIScene extends Phaser.Scene {
       lines: [
         gorlab
           ? 'You reached the bottom of the world and won. The sky has opened above you, too: fly up.'
-          : 'You reached the top of the sky and won. His hoard is yours: dig it out and sell it.',
+          : 'You reached the top of the sky and won. His hoard is yours: dig it out and sell it. A rocket has landed at the surface, too.',
         ...(gorlab ? [['Reward', `$${summary.reward.toLocaleString()}`] as [string, string]] : []),
         ['Time played', time],
         ['Trips', `${summary.trips}`],
         ['Pods lost', `${summary.deaths}`],
       ],
       buttons: [
-        { label: 'Keep playing', onClick: () => (this.hidePanel(), this.gameScene.resume()) },
+        { label: 'Keep playing', onClick: () => (this.hidePanel(), this.level.resume()) },
         { label: 'New game', onClick: () => this.confirmNewGame(() => this.showEnding(summary)) },
       ],
     });
   }
 
   showDeath(reason: string): void {
-    const game = this.gameScene;
+    const game = this.level;
     const back = () => this.showDeath(reason);
     this.showPanel({
       title: reason,
-      lines: ['Back to your last stop', 'on the surface. Anything', 'mined since is lost.'],
+      lines: [`Back to your last stop ${this.gameScene.space ? 'at the station' : 'on the surface'}. Anything mined since is lost.`],
       buttons: [
         { label: 'Continue', onClick: () => (this.hidePanel(), game.continueAfterDeath()) },
         { label: 'New game', onClick: () => this.confirmNewGame(back) },

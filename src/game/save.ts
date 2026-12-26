@@ -1,8 +1,10 @@
 import { ITEMS, MAX_ITEM_SLOTS, ORES, WORLD, type ItemKey } from '../config';
+import { fromBase64, toBase64 } from './base64';
 import { PodStats } from './PodStats';
+import { packSpace, unpackSpace, type SpaceState } from '../space/Field';
 
-// Progress lives in this browser's localStorage: the last surface stop, the
-// same point a lost pod rolls back to. A save that won't open is never written
+// Progress lives in this browser's localStorage: the last stop at the surface or
+// space station, the same point a lost pod rolls back to. A save that won't open is never written
 // over: saving stays off until the player picks what to do (see backup.ts).
 
 export const SAVE_KEY = 'digdeep-save';
@@ -26,6 +28,8 @@ export interface SaveData {
   stats: PodStats;
   col: number;
   lair?: boolean; // the cells include Guams' lair; saves from before it don't
+  space?: SpaceState | null; // the asteroid field; null until the first flight, and in saves from before it existed
+  inSpace?: boolean; // the last stop was at the space station
 }
 
 // null if there is no save; 'failed' if there is one but it won't open.
@@ -56,7 +60,7 @@ export function parseSave(raw: string): SaveData | null {
     // An older world can have fewer rows, but only whole ones (see GameScene.create).
     const missing = WORLD_CELLS - cells.length;
     if (missing < 0 || missing % WORLD.width !== 0) return null;
-    return { seed: o.seed, cells, stats, col: o.col, lair: o.lair === true };
+    return { seed: o.seed, cells, stats, col: o.col, lair: o.lair === true, space: o.space ? unpackSpace(o.space) : null, inSpace: !!o.space && o.inSpace === true };
   } catch {
     return null;
   }
@@ -68,22 +72,17 @@ export function writeSave(data: SaveData): void {
   try {
     localStorage.setItem(
       SAVE_KEY,
-      JSON.stringify({ v: VERSION, seed: data.seed, cells: toBase64(data.cells), stats: { money, deepest, fuel, hull, cargo, levels, items }, col: data.col, lair: true }),
+      JSON.stringify({
+        v: VERSION,
+        seed: data.seed,
+        cells: toBase64(data.cells),
+        stats: { money, deepest, fuel, hull, cargo, levels, items },
+        col: data.col,
+        lair: true,
+        ...(data.space ? { space: packSpace(data.space), inSpace: data.inSpace === true } : {}),
+      }),
     );
   } catch {
     // storage full or blocked (e.g. private browsing): play on without saving
   }
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
-function fromBase64(b64: string): Uint8Array {
-  const s = atob(b64);
-  const bytes = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
-  return bytes;
 }

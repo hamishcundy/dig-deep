@@ -1,4 +1,4 @@
-import { BUILDINGS, GEN, GORLAB, GUAMS, ORES, SKY, TILE, WORLD } from '../config';
+import { BUILDINGS, GEN, GORLAB, GUAMS, ORES, ROCKET_PAD, SKY, TILE, WORLD } from '../config';
 import { Tile, oreTile } from './tiles';
 
 // Small, fast seeded RNG (mulberry32) so a seed always builds the same world.
@@ -93,6 +93,11 @@ export class World {
       const from = col - shift;
       this.set(col, row, from >= 0 && from < this.cols ? old[from] : this.pickTile(this.depthOf(row), rand));
     }
+  }
+
+  // Ground for the rocket. Laid over whatever the player has dug there.
+  addRocketPad(): void {
+    for (let i = 0; i < ROCKET_PAD.width; i++) this.set(ROCKET_PAD.col + i, this.surfaceRow, Tile.Pad);
   }
 
   private generate(): void {

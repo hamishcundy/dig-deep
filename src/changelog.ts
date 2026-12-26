@@ -9,6 +9,17 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: 8,
+    title: 'Space',
+    notes: [
+      'Beat Guams and a rocket lands at the surface. Fly it to a space station and mine the asteroids around it.',
+      'There is no gravity, so you drift. Watch your air, and dig ice for a little more.',
+      'Four new ores, the best ones furthest out. The station sells air tanks, a shield and an ore scanner.',
+      'Watch for meteoroids, solar flares and gravity wells.',
+      'The map is in the pause menu.',
+    ],
+  },
+  {
     id: 7,
     title: 'Backups',
     notes: [

@@ -16,7 +16,7 @@ export interface GameCopy {
 const LAST_GOOD_KEY = 'digdeep-lastgood';
 const PREVIOUS_KEY = 'digdeep-previous';
 const BACKUP_AT_KEY = 'digdeep-backup-at'; // when this world was last saved to a file: { seed, at }
-const MAX_FILE = 1_000_000; // bytes; a backup is about 30 KB
+const MAX_FILE = 1_000_000; // bytes; a backup is about 30 KB, or 120 KB with an asteroid field
 
 export const lastGood = (): GameCopy | null => readCopy(LAST_GOOD_KEY);
 export const previousGame = (): GameCopy | null => readCopy(PREVIOUS_KEY);

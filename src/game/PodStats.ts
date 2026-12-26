@@ -2,7 +2,7 @@ import { BASE_LEVELS, ECONOMY, FALL, ITEM_REFILL_MARKUP, ITEMS, ORES, PHYSICS, S
 
 // Money, fuel, hull, cargo, items and upgrade levels, plus the surface services that change them.
 export class PodStats {
-  levels: Record<UpgradeKey, number> = { drill: 0, hull: 0, engine: 0, fuel: 0, cargo: 0, slots: 0, padding: 0 };
+  levels: Record<UpgradeKey, number> = { drill: 0, hull: 0, engine: 0, fuel: 0, cargo: 0, slots: 0, padding: 0, air: 0, shield: 0, scanner: 0 };
   skyOpen = false; // set by the game from Gorlab's fate; not saved
   money = ECONOMY.startMoney;
   deepest = 0; // deepest row reached, in tiles below the surface; earthquakes start past a depth
