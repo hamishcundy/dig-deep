@@ -16,7 +16,7 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - `src/config.ts`: every tuning number (physics, fuel, upgrades, ores, items, earthquakes, Gorlab, sky).
 - `src/world/`: `World` (cells, generation, Gorlab's cavern, earthquakes, sky islands) and `tiles` (tile ids; **ids are stored in saves, so never renumber them**).
 - `src/pod/Pod.ts`: movement, drilling (down, sideways, and up on sky blocks), bounce clouds.
-- `src/game/`: `PodStats` (money, cargo, upgrades, items, shattering), `save.ts` (the surface snapshot, rolled back on death), `progress.ts` (per-world state that survives death: Gorlab's wounds, sky open, totals).
+- `src/game/`: `PodStats` (money, cargo, upgrades, items, shattering), `save.ts` (the surface snapshot, rolled back on death), `backup.ts` (kept copies and backup files), `progress.ts` (per-world state that survives death: Gorlab's wounds, sky open, totals).
 - `src/boss/Gorlab.ts` + `src/scenes/GorlabView.ts` / `gorlabArt.ts`: the boss at 600 m.
 - `src/boss/Guams.ts` + `guamsShape.ts` (pose geometry shared by art and hit boxes) + `guamsLines.ts` (his lines and the weak-spot tips), `src/scenes/GuamsView.ts` / `guamsArt.ts`: the dragon on his hoard at the top of the sky. His lair is built into the top rows by `World.buildLair`, and stamped onto saves without the `lair` flag.
 - `src/scenes/SkyEffects.ts`: blast-cloud fuses and chains, crumbling clouds, loose ore.
@@ -28,16 +28,18 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 ## Saves
 
 - `digdeep-save` (surface snapshot, version 1), `digdeep-progress` (per seed), `digdeep-muted`, `digdeep-seen` (What's New).
-- `?seed=123` ignores the save (progress still loads for that seed).
+- `src/game/backup.ts` keeps copies as raw stored strings: `digdeep-lastgood` (made each time a save loads fine) and `digdeep-previous` (the game replaced by New game or a loaded backup). `digdeep-backup-at` is when a backup file was last saved. Replace the current game only through `replaceGame`, which keeps the old one.
+- A save that won't open is never written over: `loadSave` returns `'failed'`, `stopSaving()` turns off all save and progress writes until the page reloads, and the player sees "Save didn't load".
+- `?seed=123` ignores the save and saves nothing (progress still loads for that seed).
 
 ## Backward compatibility: players' saves must survive every update
 
-The game has loyal players with long-running saves. Every update must load their existing save and give them the new content without breaking it or losing progress. Anything that can't load a save today **silently starts a new game**, so a mistake here wipes people's progress with no error.
+The game has loyal players with long-running saves. Every update must load their existing save and give them the new content without breaking it or losing progress. A save that can't load is kept and the player is told, but **they can't play that game until a fix ships**, so a mistake here still locks people out.
 
-- **Never bump `VERSION` in `save.ts`.** `loadSave` returns null for any other version, which wipes every save. Add fields instead.
+- **Never bump `VERSION` in `save.ts`.** `parseSave` refuses any other version, which locks every player out of their save and their backup files. Add fields instead.
 - **New fields get defaults on load** (`?? 0`, merge over `new PodStats()`), the way `deepest`, `levels`, `items` and the sky ore cargo are handled. Never assume a field exists.
 - **Never renumber or reuse tile ids or ore order.** Cells and cargo are stored by index. Add new tiles and ores at the end.
-- **World layout:** the column count can't change. Rows can only be added, and loading lines old cells up with the bottom of the world (see `GameScene.create`). If the cell count doesn't fit, the save is dropped, so test any layout change against an old save.
+- **World layout:** the column count can't change. Rows can only be added, and loading lines old cells up with the bottom of the world (see `GameScene.create`). If the cell count doesn't fit, the save won't open, so test any layout change against an old save.
 - **New world features in old worlds:** a saved world keeps its saved cells, so anything generated into the world (like Gorlab's cavern, `carveCavern`) has to be stamped onto loaded saves too, or old players never see it.
 - **Removed items or upgrades:** loading filters out unknown keys. Removing one takes it from players: decide what they get back.
 - **Test every save-touching change** by loading a save written by the live build (copy `digdeep-save` and `digdeep-progress` from the live site's localStorage) and checking money, upgrades, items, cargo and the dug world all survive.
