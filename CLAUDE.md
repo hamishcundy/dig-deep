@@ -28,6 +28,7 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - `src/ui/`: HUD, panels, item bar. Buttons use `onTap` (`src/ui/tap.ts`), which needs press and release on the button: a finger lifted off the joystick must never press one.
 - `src/audio/sound.ts`: all sound, synthesised with Web Audio.
 - `public/sw.js` + `src/pwa.ts`: offline cache and home-screen install.
+- `src/analytics.ts`: anonymous play stats to PostHog (see Analytics below).
 
 ## Saves
 
@@ -36,6 +37,17 @@ Motherload-style mining game. Phaser 4.2 + TypeScript + Vite, deployed to GitHub
 - A save that won't open is never written over: `loadSave` returns `'failed'`, `stopSaving()` turns off all save and progress writes until the page reloads, and the player sees "Save didn't load".
 - `space` and `inSpace` in the save hold the asteroid field and whether the last stop was the station. Both are missing until the first flight. Damaged field data makes the whole save count as failed, so it's kept.
 - `?seed=123` ignores the save and saves nothing (progress still loads for that seed).
+
+## Analytics
+
+- `src/analytics.ts` sends anonymous play stats to PostHog (US) over its `/batch/` HTTP API, with no SDK. Players turn it off from the pause menu (`Share stats`); Global Privacy Control starts it off.
+- No location: the PostHog project discards IP addresses, and every event sets `$geoip_disable` because discarding the IP alone still stores the player's city.
+- The project key (`phc_…`) in `KEY` is public by design: it can only send events. **Never commit a personal key (`phx_…`) or a project secret key (`phs_…`).**
+- Only the live host sends. Dev builds log `[stats]` events to the console. To check a local `npm run build && npm run preview`, set `localStorage['digdeep-stats-force'] = '1'` (events are tagged `tester`). `?tester` tags a device's play as the owner's or a tester's; `?tester=0` clears it.
+- localStorage: `digdeep-player` (random id), `digdeep-stats-off`, `digdeep-tester`, `digdeep-events` (unsent queue), `digdeep-stats-marks` (depth and height milestones sent, per world).
+- Events: `session_start`, `session_end` (tab hidden: the quit point), `depth_reached` / `height_reached` (every 50 m, once per world), `trip_end`, `death`, `upgrade_bought`, `item_bought`, `item_used`, `gorlab_woke`, `gorlab_hit`, `gorlab_defeated`, `guams_woke`, `guams_hit`, `guams_defeated`, `space_launch`, `grob_woke`, `grob_hit`, `grob_defeated`, `new_game`. `session_start`, `trip_end`, `session_end` and `new_game` also set the player's save state on their PostHog person.
+- In space, events carry `space: true` and `area` (`Station` or the belt's name) instead of `metres`, and `trip_end` and `death` carry `trip_furthest_m`. A world from a link, or the stand-in shown when a save won't open, never sets save state.
+- New events: add a `track()` call. Keep it to moments that matter, and never send names, free text or the world cells.
 
 ## Backward compatibility: players' saves must survive every update
 

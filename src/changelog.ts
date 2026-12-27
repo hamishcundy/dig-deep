@@ -9,6 +9,11 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: 10,
+    title: 'Play stats',
+    notes: ['The game now sends anonymous play stats, like how deep you get, to help improve it. No names or emails. Turn it off in the pause menu.'],
+  },
+  {
     id: 9,
     title: 'Grob',
     notes: [

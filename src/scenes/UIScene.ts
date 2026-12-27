@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { setStatsOn, statsOn, track } from '../analytics';
 import { ECONOMY, FUEL, ITEMS, MAX_ITEM_SLOTS, METRES_PER_TILE, ORES, UPGRADES, type ItemKey, type UpgradeKey } from '../config';
 import { sound } from '../audio/sound';
 import { lastBackupAt, lastGood, movedBy, noteBackup, openCopy, pickBackupFile, playedGame, previousGame, replaceGame, saveBackupFile, type GameCopy } from '../game/backup';
@@ -252,7 +253,8 @@ export class UIScene extends Phaser.Scene {
         const label = `${name} ${current} → ${format(s.value(key, s.levels[key] + 1))}`;
         const detail = `$${price.toLocaleString()}`;
         if (price > s.money) return { label, detail, disabled: true };
-        return { label, detail, onClick: () => (s.buyUpgrade(key), sound.upgrade(), this.toast(`${name} upgraded`, 0xc39bff), refresh()) };
+        const buy = () => s.buyUpgrade(key) && track('upgrade_bought', { upgrade: key, level: s.levels[key], price, money: Math.round(s.money) });
+        return { label, detail, onClick: () => (buy(), sound.upgrade(), this.toast(`${name} upgraded`, 0xc39bff), refresh()) };
       });
       this.showPanel({
         title: 'Shop',
@@ -278,7 +280,8 @@ export class UIScene extends Phaser.Scene {
         const detail = `$${price.toLocaleString()}`;
         const { name, icon } = ITEMS[key];
         const disabled = s.itemSlotsFull || price > s.money;
-        return { label: name, detail, icon, disabled, onClick: () => (s.buyItem(key), sound.coin(), refresh()) };
+        const buy = () => s.buyItem(key) && track('item_bought', { item: key, price });
+        return { label: name, detail, icon, disabled, onClick: () => (buy(), sound.coin(), refresh()) };
       });
       this.showPanel({
         title: 'Repair',
@@ -309,6 +312,7 @@ export class UIScene extends Phaser.Scene {
         { label: 'Resume', onClick: resume },
         ...(this.gameScene.space ? [{ label: 'Map', onClick: () => this.showMap(back) }] : []),
         this.soundButton(back),
+        { label: statsOn() ? 'Share stats: on' : 'Share stats: off', onClick: () => (setStatsOn(!statsOn()), back()) },
         { label: 'Backup', onClick: () => this.showBackup(back) },
         { label: 'New game', onClick: () => this.confirmNewGame(back) },
       ],

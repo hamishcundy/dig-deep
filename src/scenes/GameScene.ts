@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { sound } from '../audio/sound';
+import { position, setStateSource, surfaceStop, track } from '../analytics';
 import { Gorlab } from '../boss/Gorlab';
 import { Guams, type GuamsBlast } from '../boss/Guams';
 import { LINES, SPEECH_COLOR, TIP_COLOR, TIPS } from '../boss/guamsLines';
@@ -8,7 +9,7 @@ import { PodStats } from '../game/PodStats';
 import { keepLastGood, replaceGame } from '../game/backup';
 import { loadProgress, saveProgress, type Progress } from '../game/progress';
 import { refill } from '../game/refill';
-import { loadSave, stopSaving, writeSave } from '../game/save';
+import { isSaving, loadSave, stopSaving, writeSave } from '../game/save';
 import { Controls } from '../input/Controls';
 import { Pod, type DugTile, type Stick } from '../pod/Pod';
 import { blastOff } from '../space/blastOff';
@@ -154,6 +155,9 @@ export class GameScene extends Phaser.Scene implements Level {
       else this.ui.showTitle(resumed);
     });
     this.game.events.on(Phaser.Core.Events.HIDDEN, () => (this.space ?? this).pause()); // e.g. switching apps on a phone
+    const kept = isSaving(); // now, since starting a new game turns saving off just before the reload
+    setStateSource(() => ({ stats: this.stats, progress: this.progress, screen: this.space ? this.space.mode : this.mode, area: this.space && this.space.area, beenToSpace: this.spaceState !== null, kept }));
+    track('session_start', { resumed, seeded: urlSeed !== null, ...(failed ? { save_failed: true } : {}) });
   }
 
   // The camera stops at the pod's ceiling, so the closed-off sky can't be seen.
@@ -213,6 +217,7 @@ export class GameScene extends Phaser.Scene implements Level {
     const dug = pod.update(dt, stick, power);
     if (dug) this.onDug(dug);
     stats.deepest = Math.max(stats.deepest, world.depthOf(pod.row));
+    position(world.seed, world.depthOf(pod.row) * METRES_PER_TILE);
     this.progress.playTime += dt;
     if (pod.row >= world.surfaceRow || pod.row < world.surfaceRow - SKY.lockedRows) this.wentUnderground = true;
     if (this.gorlab && this.updateGorlab(dt)) return; // destroyed by it
@@ -239,6 +244,7 @@ export class GameScene extends Phaser.Scene implements Level {
     const atSurface = pod.grounded && !pod.drill && pod.row === world.surfaceRow - 1;
     if (atSurface && !this.wasAtSurface) {
       if (this.wentUnderground) this.progress.trips++;
+      surfaceStop({ cargo_value: stats.cargoValue, cargo_count: stats.cargoCount, fuel: Math.round(stats.fuel), hull: Math.round(stats.hull) });
       this.wentUnderground = false;
       this.takeSnapshot();
     }
@@ -331,6 +337,7 @@ export class GameScene extends Phaser.Scene implements Level {
       sound.roar();
       this.cameras.main.shake(700, 0.012);
       this.ui.toast('Gorlab has woken!', 0xff6a1a, 2000);
+      track('gorlab_woke', { hits: this.gorlab!.hits });
     }
     if (frame.started === 'breath') sound.breath();
     if (frame.started === 'tail') {
@@ -344,6 +351,7 @@ export class GameScene extends Phaser.Scene implements Level {
   private onGorlabBlast(result: 'hit' | 'defeated'): void {
     const g = this.gorlab!;
     this.progress.gorlabHits = g.hits;
+    track(result === 'hit' ? 'gorlab_hit' : 'gorlab_defeated', { hits: g.hits, play_minutes: Math.round(this.progress.playTime / 60), trips: this.progress.trips, deaths: this.progress.deaths });
     if (result === 'hit') {
       this.gorlabView!.hit();
       sound.roar();
@@ -380,6 +388,7 @@ export class GameScene extends Phaser.Scene implements Level {
       sound.roar();
       this.cameras.main.shake(700, 0.012);
       this.ui.toast('Guams has woken!', 0xff6a1a, 2000);
+      track('guams_woke', { hits: g.hits });
       this.ui.say(LINES.woke, SPEECH_COLOR);
     }
     if (frame.started === 'breath') sound.breath();
@@ -408,6 +417,7 @@ export class GameScene extends Phaser.Scene implements Level {
     }
     if (result !== 'hit' && result !== 'defeated') return; // waking is handled by his next update
     this.progress.guamsHits = g.hits;
+    track(result === 'hit' ? 'guams_hit' : 'guams_defeated', { hits: g.hits, play_minutes: Math.round(this.progress.playTime / 60), trips: this.progress.trips, deaths: this.progress.deaths });
     if (result === 'hit') {
       this.guamsView!.hit();
       sound.roar();
@@ -485,6 +495,7 @@ export class GameScene extends Phaser.Scene implements Level {
     const own = PHYSICS.thrust * thrust - PHYSICS.gravity;
     if (stick.y < -0.3 && stats.fuel > 0 && own > 0 && gap > stopping(own)) return;
     stats.items.splice(slot, 1);
+    track('item_used', { item: 'thrusters' });
     this.braking = true;
     this.ui.toast('Landing thrusters fired', 0xffc531);
     sound.thrusters();
@@ -508,7 +519,10 @@ export class GameScene extends Phaser.Scene implements Level {
   useItem(slot: number): void {
     const key = this.stats.items[slot];
     if (this.mode !== 'play' || !key) return;
-    if (this.applyItem(key)) this.stats.items.splice(slot, 1);
+    if (this.applyItem(key)) {
+      this.stats.items.splice(slot, 1);
+      track('item_used', { item: key });
+    }
   }
 
   private applyItem(key: ItemKey): boolean {
@@ -650,16 +664,18 @@ export class GameScene extends Phaser.Scene implements Level {
 
   private die(reason: string): void {
     this.mode = 'dead';
-    this.countDeath();
+    this.countDeath(reason);
     this.pod.thrusting = false;
     this.cameras.main.shake(300, 0.012);
     sound.crash();
     this.ui.showDeath(reason);
   }
 
-  countDeath(): void {
+  countDeath(reason: string, extra = {}): void {
     this.progress.deaths++;
     saveProgress(this.progress);
+    const { stats, world, pod } = this;
+    track('death', { reason, metres: world.depthOf(pod.row) * METRES_PER_TILE, cargo_value: stats.cargoValue, money: Math.round(stats.money), ...extra });
   }
 
   continueAfterDeath(): void {
@@ -681,6 +697,7 @@ export class GameScene extends Phaser.Scene implements Level {
   // Moves this game to Previous game and starts another. False if there's no room to keep it.
   newGame(): boolean {
     if (!replaceGame(null)) return false;
+    track('new_game');
     this.reload();
     return true;
   }
@@ -726,6 +743,7 @@ export class GameScene extends Phaser.Scene implements Level {
   }
 
   launchRocket(): void {
+    track('space_launch', { first: !this.spaceState });
     this.mode = 'menu';
     this.podView.sprite.setVisible(false);
     blastOff(this, this.rocket!, () => this.goToSpace(false));
