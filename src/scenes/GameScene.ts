@@ -156,7 +156,7 @@ export class GameScene extends Phaser.Scene implements Level {
     });
     this.game.events.on(Phaser.Core.Events.HIDDEN, () => (this.space ?? this).pause()); // e.g. switching apps on a phone
     const kept = isSaving(); // now, since starting a new game turns saving off just before the reload
-    setStateSource(() => ({ stats: this.stats, progress: this.progress, screen: this.space ? this.space.mode : this.mode, space: this.space !== null, kept }));
+    setStateSource(() => ({ stats: this.stats, progress: this.progress, screen: this.space ? this.space.mode : this.mode, area: this.space && this.space.area, beenToSpace: this.spaceState !== null, kept }));
     track('session_start', { resumed, seeded: urlSeed !== null, ...(failed ? { save_failed: true } : {}) });
   }
 
@@ -671,11 +671,11 @@ export class GameScene extends Phaser.Scene implements Level {
     this.ui.showDeath(reason);
   }
 
-  countDeath(reason: string): void {
+  countDeath(reason: string, extra = {}): void {
     this.progress.deaths++;
     saveProgress(this.progress);
     const { stats, world, pod } = this;
-    track('death', { reason, metres: world.depthOf(pod.row) * METRES_PER_TILE, cargo_value: stats.cargoValue, money: Math.round(stats.money) });
+    track('death', { reason, metres: world.depthOf(pod.row) * METRES_PER_TILE, cargo_value: stats.cargoValue, money: Math.round(stats.money), ...extra });
   }
 
   continueAfterDeath(): void {
@@ -743,6 +743,7 @@ export class GameScene extends Phaser.Scene implements Level {
   }
 
   launchRocket(): void {
+    track('space_launch', { first: !this.spaceState });
     this.mode = 'menu';
     this.podView.sprite.setVisible(false);
     blastOff(this, this.rocket!, () => this.goToSpace(false));

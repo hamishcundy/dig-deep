@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { Grob, type GrobBlast } from '../boss/Grob';
 import { LINES, TIPS } from '../boss/grobLines';
+import { track } from '../analytics';
 import { sound } from '../audio/sound';
 import { DYNAMITE_RADIUS, ECONOMY, FUEL, METRES_PER_TILE, TILE, type ItemKey } from '../config';
 import type { PodStats } from '../game/PodStats';
@@ -69,6 +70,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
   private airless = 0; // seconds since the tank ran dry
   private usedBay: Bay | null = null;
   private away = false; // has left the station's zone since the last stop, for counting trips
+  private furthest = 0; // metres from the station this trip, for the play stats
   private scanIn = 0; // seconds until the scanner looks again
 
   constructor() {
@@ -90,6 +92,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
     this.airless = 0;
     this.usedBay = null;
     this.away = false;
+    this.furthest = 0;
     this.scan = [];
     this.threats = [];
     this.warnedOfWell = false;
@@ -268,6 +271,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
       return;
     }
     this.away = true;
+    this.furthest = Math.max(this.furthest, this.home?.metres ?? 0);
     this.usedBay = null;
     stats.fuel = Math.max(0, stats.fuel - SPACE.fuel.burn * dt * (pod.drillDir ? 1 : Math.hypot(pod.thrust.x, pod.thrust.y)));
     if (hadFuel && stats.fuel === 0) {
@@ -297,6 +301,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
       const met = progress.grobFound;
       progress.grobFound = true;
       this.earth.keepProgress();
+      track('grob_woke', { hits: grob.hits });
       this.hazards.reset(); // nothing else flies about during the fight
       sound.grobGroan();
       this.speak(met ? pick(LINES.back) : LINES.woke);
@@ -322,7 +327,9 @@ export class SpaceScene extends Phaser.Scene implements Level {
     const grob = this.grob!;
     if (result === 'short') return this.tip('short', 0);
     const { mid } = grob;
-    this.earth.progress.grobHits = grob.hits;
+    const { progress } = this.earth;
+    progress.grobHits = grob.hits;
+    track(result === 'hit' ? 'grob_hit' : 'grob_defeated', { hits: grob.hits, play_minutes: Math.round(progress.playTime / 60), trips: progress.trips, deaths: progress.deaths });
     this.grobView!.hit((this.pod.cx + mid.x * TILE) / 2, (this.pod.cy + mid.y * TILE) / 2);
     this.cameras.main.shake(400, 0.014);
     sound.grobGroan();
@@ -460,6 +467,11 @@ export class SpaceScene extends Phaser.Scene implements Level {
     else if (before[1] === 'ok' && this.fuelState !== 'ok' && stats.fuel > 0) this.ui.toast('Low fuel: head home', WARN, 2000);
   }
 
+  // Where the pod is, for the play stats.
+  get area(): string {
+    return this.inZone ? 'Station' : this.field.beltAt(this.pod.cx / TILE, this.pod.cy / TILE).name;
+  }
+
   // Metres and direction (radians) to the station, or null when at it.
   get home(): { metres: number; angle: number } | null {
     if (this.inZone) return null;
@@ -533,8 +545,13 @@ export class SpaceScene extends Phaser.Scene implements Level {
       this.mode = 'menu';
       pod.vx = 0;
       pod.vy = 0;
-      if (this.away) this.earth.progress.trips++;
+      if (this.away) {
+        this.earth.progress.trips++;
+        const { cargoValue, cargoCount, fuel, hull } = this.stats;
+        track('trip_end', { cargo_value: cargoValue, cargo_count: cargoCount, fuel: Math.round(fuel), hull: Math.round(hull), trip_furthest_m: this.furthest });
+      }
       this.away = false;
+      this.furthest = 0;
       this.takeSnapshot();
       this.ui.showBuilding(bay.kind);
     }
@@ -546,8 +563,10 @@ export class SpaceScene extends Phaser.Scene implements Level {
     const key = this.stats.items[slot];
     if (this.mode !== 'play' || !key || this.grob?.throwing || this.winning) return;
     const refused = this.applyItem(key);
-    if (refused === null) this.stats.items.splice(slot, 1);
-    else {
+    if (refused === null) {
+      this.stats.items.splice(slot, 1);
+      track('item_used', { item: key });
+    } else {
       this.ui.toast(refused, WARN);
       sound.nope();
     }
@@ -656,7 +675,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
 
   private die(reason: string): void {
     this.mode = 'dead';
-    this.earth.countDeath(reason);
+    this.earth.countDeath(reason, { trip_furthest_m: this.furthest });
     this.ui.countdown(null);
     this.ui.say(''); // clears any tip still showing
     this.cameras.main.shake(300, 0.012);
@@ -675,6 +694,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
     this.airless = 0;
     this.usedBay = null;
     this.away = false;
+    this.furthest = 0;
     this.goToStation();
     this.cameras.main.centerOn(this.pod.cx, this.pod.cy);
     this.mode = 'play';

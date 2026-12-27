@@ -45,7 +45,8 @@ export interface GameState {
   stats: PodStats;
   progress: Progress;
   screen: string; // title, play, menu or dead
-  space: boolean; // up at the station, where Earth's depth means nothing
+  area: string | null; // where in space the pod is (Station, or the belt's name); null on Earth
+  beenToSpace: boolean;
   kept: boolean; // false for a world from a link, or the stand-in when a save won't open
 }
 
@@ -117,7 +118,7 @@ export function setStateSource(fn: () => GameState): void {
 }
 
 // Flat, so each value is its own column on the player's PostHog page.
-function snapshot({ stats, progress }: GameState): Props {
+function snapshot({ stats, progress, beenToSpace }: GameState): Props {
   const levels = Object.fromEntries(Object.entries(stats.levels).map(([k, v]) => [`up_${k}`, v]));
   return {
     money: Math.round(stats.money),
@@ -128,6 +129,10 @@ function snapshot({ stats, progress }: GameState): Props {
     gorlab_defeated: progress.gorlabDefeated,
     guams_hits: progress.guamsHits,
     guams_defeated: progress.guamsDefeated,
+    been_to_space: beenToSpace,
+    grob_found: progress.grobFound,
+    grob_hits: progress.grobHits,
+    grob_defeated: progress.grobDefeated,
     play_minutes: Math.round(progress.playTime / 60),
     trips: progress.trips,
     deaths: progress.deaths,
@@ -150,9 +155,10 @@ export function track(event: string, props: Props = {}): void {
     ...props,
   };
   const state = stateSource?.();
-  if (state?.space) {
+  if (state?.area) {
     properties.space = true;
-    delete properties.metres;
+    properties.area = state.area;
+    delete properties.metres; // Earth's depth means nothing up there
   }
   if (state && SNAPSHOT_EVENTS.has(event)) {
     properties.screen = state.screen;
