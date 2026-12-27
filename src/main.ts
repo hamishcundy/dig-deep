@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import { initAnalytics } from './analytics';
 import { initPwa } from './pwa';
 import { GameScene } from './scenes/GameScene';
+import { SpaceScene } from './scenes/SpaceScene';
 import { UIScene } from './scenes/UIScene';
 
 async function start(): Promise<void> {
@@ -25,7 +26,7 @@ async function start(): Promise<void> {
       width: '100%',
       height: '100%',
     },
-    scene: [GameScene, UIScene],
+    scene: [GameScene, SpaceScene, UIScene], // drawn in this order
     // ?timer in dev drives the loop with setTimeout, so it keeps running in a hidden/background tab.
     fps: { forceSetTimeOut: import.meta.env.DEV && new URLSearchParams(location.search).has('timer') },
   });

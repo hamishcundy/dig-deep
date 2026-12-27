@@ -9,9 +9,38 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    id: 7,
+    id: 10,
     title: 'Play stats',
     notes: ['The game now sends anonymous play stats, like how deep you get, to help improve it. No names or emails. Turn it off in the pause menu.'],
+  },
+  {
+    id: 9,
+    title: 'Grob',
+    notes: [
+      'A machine the size of a station drifts in deep space, and it wants your pod. Fly out that far and your map marks the place.',
+      'Take dynamite and a good drill. Damage you do stays between trips.',
+      'Beat him for $5,000,000 and the wreck.',
+    ],
+  },
+  {
+    id: 8,
+    title: 'Space',
+    notes: [
+      'Beat Guams and a rocket lands at the surface. Fly it to a space station and mine the asteroids around it.',
+      'There is no gravity, so you drift. Watch your air, and dig ice for a little more.',
+      'Four new ores, the best ones furthest out. The station sells air tanks, a shield and an ore scanner.',
+      'Watch for meteoroids, solar flares and gravity wells.',
+      'The map is in the pause menu.',
+    ],
+  },
+  {
+    id: 7,
+    title: 'Backups',
+    notes: [
+      'Save your game to a file and load it on any device. See Backup on the title screen or pause menu.',
+      'New game now keeps your old game. Bring it back from Backup.',
+      'A save that fails to load is now kept, not replaced by a new game.',
+    ],
   },
   {
     id: 6,

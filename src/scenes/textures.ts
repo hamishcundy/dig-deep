@@ -145,6 +145,28 @@ function makeIcons(scene: Phaser.Scene): void {
       ],
       colors: { k: '#2b1a12', r: '#e04a2f', d: '#a8321d', w: '#ff9a7a', y: '#ffd84d' },
     },
+    'icon-air': {
+      // air tank
+      rows: [
+        '................',
+        '......kkkk......',
+        '......kggk......',
+        '....kkkkkkkk....',
+        '...kwcccccck....',
+        '...kwcccccdk....',
+        '...kwcccccdk....',
+        '...kccwwccdk....',
+        '...kcwccwcdk....',
+        '...kcwccwcdk....',
+        '...kccwwccdk....',
+        '...kcccccddk....',
+        '...kcccccddk....',
+        '...kcccdddk.....',
+        '....kkkkkk......',
+        '................',
+      ],
+      colors: { k: '#0e2a38', c: '#38c8ef', d: '#1b8ab0', w: '#e4fbff', g: '#aab4c4' },
+    },
     'icon-hull': {
       // shield
       rows: [

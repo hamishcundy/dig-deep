@@ -4,25 +4,30 @@ import { position, setStateSource, surfaceStop, track } from '../analytics';
 import { Gorlab } from '../boss/Gorlab';
 import { Guams, type GuamsBlast } from '../boss/Guams';
 import { LINES, SPEECH_COLOR, TIP_COLOR, TIPS } from '../boss/guamsLines';
-import { BUILDINGS, DYNAMITE_RADIUS, EARTHQUAKE, FALL, FUEL, GORLAB, GUAMS, METRES_PER_TILE, ORES, PHYSICS, SKY, SPAWN_COL, TILE, VIEW, WORLD, type BuildingDef, type ItemKey } from '../config';
+import { BUILDINGS, DYNAMITE_RADIUS, EARTHQUAKE, FALL, FUEL, GORLAB, GUAMS, METRES_PER_TILE, ORES, PHYSICS, ROCKET_PAD, SKY, SPAWN_COL, TILE, VIEW, WORLD, type BuildingDef, type ItemKey } from '../config';
 import { PodStats } from '../game/PodStats';
-import { clearProgress, loadProgress, saveProgress, type Progress } from '../game/progress';
-import { clearSave, loadSave, writeSave } from '../game/save';
+import { keepLastGood, replaceGame } from '../game/backup';
+import { loadProgress, saveProgress, type Progress } from '../game/progress';
+import { refill } from '../game/refill';
+import { isSaving, loadSave, stopSaving, writeSave } from '../game/save';
 import { Controls } from '../input/Controls';
 import { Pod, type DugTile, type Stick } from '../pod/Pod';
+import { blastOff } from '../space/blastOff';
+import type { SpaceState } from '../space/Field';
+import { makeRocket } from '../space/spaceArt';
 import { World } from '../world/World';
 import { Tile, isDrillable, isOre, isSky, isSolid, oreIndex } from '../world/tiles';
 import { Darkness } from './Darkness';
 import { GorlabView } from './GorlabView';
 import { GuamsView } from './GuamsView';
+import type { Alarm, Level } from './Level';
 import { PodView } from './PodView';
 import { SkyEffects } from './SkyEffects';
+import type { SpaceScene } from './SpaceScene';
 import { Surface } from './Surface';
 import { Terrain } from './Terrain';
 import { makeTextures } from './textures';
 import type { UIScene } from './UIScene';
-
-export type FuelState = 'ok' | 'low' | 'critical';
 
 const PAD_STOP_SPEED = 1.5; // tiles/s; slower than this on a pad opens the building
 const NO_INPUT = { x: 0, y: 0 };
@@ -36,7 +41,7 @@ interface Snapshot {
   col: number;
 }
 
-export class GameScene extends Phaser.Scene {
+export class GameScene extends Phaser.Scene implements Level {
   world!: World;
   pod!: Pod;
   stats!: PodStats;
@@ -49,11 +54,14 @@ export class GameScene extends Phaser.Scene {
   private ui!: UIScene;
   private snapshot!: Snapshot;
   private wasAtSurface = true;
-  private usedPad: BuildingDef | null = null;
+  private usedPad: Pad | null = null;
   fuelMark = 0; // litres to get home with a margin; drawn as a tick on the fuel gauge
-  fuelState: FuelState = 'ok';
+  fuelState: Alarm = 'ok';
   private braking = false; // landing thrusters firing
-  private progress!: Progress;
+  progress!: Progress;
+  space: SpaceScene | null = null; // set while the pod is in space and this scene sleeps
+  spaceState: SpaceState | null = null; // the asteroid field at the last stop there; null until the first flight
+  private rocket: Phaser.GameObjects.Image | null = null; // on its pad once Guams is beaten
   private gorlab: Gorlab | null = null; // null once defeated
   private gorlabView: GorlabView | null = null;
   private guams: Guams | null = null; // null once defeated
@@ -72,31 +80,45 @@ export class GameScene extends Phaser.Scene {
   create(): void {
     makeTextures(this);
     // Resume the saved game unless the URL asks for a specific world.
-    const urlSeed = readUrlSeed();
-    const save = urlSeed === null ? loadSave() : null;
+    const urlSeed = readUrlSeed() ?? (DEV_SPACE ? 1 : null);
+    const loaded = urlSeed === null ? loadSave() : null;
+    const failed = loaded === 'failed';
+    const save = failed ? null : loaded;
+    // Never write over a save that won't open, or over the player's own game with a world from the URL.
+    if (failed || urlSeed !== null) stopSaving();
     this.world = new World(save?.seed ?? urlSeed ?? Math.floor(Math.random() * 1e9));
     // A save from before the sky opened up has fewer rows: its cells line up with the
     // bottom of the world, and the new sky stays as generated.
-    const skyRowsAdded = save ? this.world.cells.length - save.cells.length : -1;
-    const resumed = save !== null && skyRowsAdded >= 0 && skyRowsAdded % this.world.cols === 0;
+    const resumed = save !== null;
     if (resumed) {
-      this.world.cells.set(save.cells, skyRowsAdded);
+      this.world.cells.set(save.cells, this.world.cells.length - save.cells.length);
       this.world.carveCavern(); // saves from before Gorlab's cavern existed
       if (!save.lair) this.world.buildLair(); // saves from before Guams' lair: those rows were empty
     }
     this.progress = loadProgress(this.world.seed);
+    if (DEV_SPACE) this.progress.gorlabDefeated = this.progress.guamsDefeated = true;
     if (this.progress.gorlabDefeated) this.world.openSky();
+    if (this.progress.guamsDefeated) this.world.addRocketPad();
     this.stats = resumed ? save.stats : new PodStats();
+    if (DEV_GROB) {
+      Object.assign(this.stats, { levels: { ...this.stats.levels, drill: 5, hull: 5, engine: 5, fuel: 5, cargo: 5, slots: 4, air: 3, shield: 2 } });
+      Object.assign(this.stats, { money: 600000, fuel: this.stats.fuelCapacity, hull: this.stats.maxHull, items: Array(5).fill('dynamite') });
+    } else if (DEV_SPACE) {
+      Object.assign(this.stats, { money: 600000, levels: { ...this.stats.levels, drill: 5, hull: 5, engine: 5, fuel: 5, cargo: 5, slots: 3 } });
+      Object.assign(this.stats, { fuel: this.stats.fuelCapacity, hull: this.stats.maxHull, items: ['dynamite', 'teleport'] });
+    }
+    this.spaceState = save?.space ?? null;
     this.stats.skyOpen = this.progress.gorlabDefeated;
     console.log(`seed ${this.world.seed} (add ?seed=${this.world.seed} to the URL to replay this world)`);
 
     const { cols, rows, surfaceRow } = this.world;
     this.surface = new Surface(this, this.world);
+    if (this.progress.guamsDefeated) this.placeRocket();
 
     this.terrain = new Terrain(this, this.world);
 
     this.pod = new Pod(this.world, resumed ? save.col : SPAWN_COL, surfaceRow - 1);
-    this.usedPad = padAt(this.pod.col); // don't pop a building open on load
+    this.usedPad = this.padAt(this.pod.col); // don't pop a building open on load
     this.podView = new PodView(this, this.pod);
     if (!this.progress.gorlabDefeated) {
       this.gorlab = new Gorlab(this.world.cavern, this.progress.gorlabHits);
@@ -113,7 +135,10 @@ export class GameScene extends Phaser.Scene {
       collect: (ore, x, y) => this.collectLoose(ore, x, y),
       exploded: (x, y) => this.onCloudBlast(x, y),
     });
-    this.takeSnapshot();
+    if (resumed) keepLastGood(); // it opened, so keep a copy before saving over it
+    const inSpace = save?.inSpace === true;
+    if (inSpace) this.snapshot = this.surfaceNow(); // stored when the pod next stops
+    else this.takeSnapshot();
 
     const cam = this.cameras.main;
     this.fitCameraBounds();
@@ -125,11 +150,14 @@ export class GameScene extends Phaser.Scene {
     this.ui = this.scene.get('ui') as UIScene;
     this.ui.events.once('create', () => {
       this.controls = new Controls(this, this.ui.joystick);
-      this.ui.showTitle(resumed);
+      if (failed) this.ui.showSaveProblem();
+      else if (inSpace || DEV_GROB) this.goToSpace(true); // it shows the title once it's ready
+      else this.ui.showTitle(resumed);
     });
-    this.game.events.on(Phaser.Core.Events.HIDDEN, () => this.pause()); // e.g. switching apps on a phone
-    setStateSource(() => ({ stats: this.stats, progress: this.progress, screen: this.mode }));
-    track('session_start', { resumed, seeded: urlSeed !== null });
+    this.game.events.on(Phaser.Core.Events.HIDDEN, () => (this.space ?? this).pause()); // e.g. switching apps on a phone
+    const kept = isSaving(); // now, since starting a new game turns saving off just before the reload
+    setStateSource(() => ({ stats: this.stats, progress: this.progress, screen: this.space ? this.space.mode : this.mode, space: this.space !== null, kept }));
+    track('session_start', { resumed, seeded: urlSeed !== null, ...(failed ? { save_failed: true } : {}) });
   }
 
   // The camera stops at the pod's ceiling, so the closed-off sky can't be seen.
@@ -224,7 +252,7 @@ export class GameScene extends Phaser.Scene {
 
     // Open a building when the pod stops on its pad (driving across doesn't count).
     // Leave the pad to use it again.
-    const pad = atSurface ? padAt(pod.col) : null;
+    const pad = atSurface ? this.padAt(pod.col) : null;
     if (!pad) this.usedPad = null;
     else if (pad !== this.usedPad && Math.abs(pod.vx) < PAD_STOP_SPEED * TILE) {
       this.usedPad = pad;
@@ -400,6 +428,9 @@ export class GameScene extends Phaser.Scene {
       this.guamsView!.defeat();
       this.guams = null;
       this.inLair = false;
+      this.world.addRocketPad();
+      this.terrain.redrawAll();
+      this.placeRocket();
       sound.gorlabDefeat();
       this.cameras.main.shake(2000, 0.015);
       this.ui.say(LINES.defeated, SPEECH_COLOR, 2400);
@@ -437,7 +468,7 @@ export class GameScene extends Phaser.Scene {
     this.stats.skyOpen = true;
     this.snapshot.stats.skyOpen = true;
     this.snapshot.stats.money += GORLAB.reward;
-    writeSave({ seed: this.world.seed, ...this.snapshot });
+    this.write(false);
   }
 
   // Landing thrusters fire by themselves on a big drop: when the pod would hit the
@@ -498,15 +529,12 @@ export class GameScene extends Phaser.Scene {
     const { stats, pod, world } = this;
     switch (key) {
       case 'fuel':
-        if (stats.fuel >= stats.fuelCapacity - 0.05) return this.refuse('Tank is full');
-        stats.fuel = stats.fuelCapacity;
-        sound.fill();
-        return true;
-      case 'repair':
-        if (stats.hull >= stats.maxHull - 0.05) return this.refuse('Hull is fine');
-        stats.hull = stats.maxHull;
-        sound.repair();
-        return true;
+      case 'repair': {
+        const refused = refill(stats, key);
+        return refused === null || this.refuse(refused);
+      }
+      case 'air':
+        return this.refuse('Only needed in space');
       case 'dynamite':
         this.blast();
         return true;
@@ -587,7 +615,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private openBuilding(b: BuildingDef): void {
+  private openBuilding(b: Pad): void {
     this.mode = 'menu';
     this.pod.vx = 0;
     this.pod.thrusting = false;
@@ -608,6 +636,13 @@ export class GameScene extends Phaser.Scene {
 
   startPlaying(): void {
     this.mode = 'play';
+    this.keepStorage();
+    if (this.rocket && !this.spaceState) this.ui.toast('A rocket has landed', 0xffd84d, 2500);
+  }
+
+  // Ask the browser not to clear the save when the device runs low on space.
+  keepStorage(): void {
+    navigator.storage?.persist?.().catch(() => {}); // refused or unsupported: saved as before
   }
 
   // Leaving a building. Once the pod has been deep enough, this can set off an earthquake.
@@ -629,24 +664,29 @@ export class GameScene extends Phaser.Scene {
 
   private die(reason: string): void {
     this.mode = 'dead';
-    this.progress.deaths++;
-    saveProgress(this.progress);
-    const { stats, world, pod } = this;
-    track('death', { reason, metres: world.depthOf(pod.row) * METRES_PER_TILE, cargo_value: stats.cargoValue, money: Math.round(stats.money) });
+    this.countDeath(reason);
     this.pod.thrusting = false;
     this.cameras.main.shake(300, 0.012);
     sound.crash();
     this.ui.showDeath(reason);
   }
 
+  countDeath(reason: string): void {
+    this.progress.deaths++;
+    saveProgress(this.progress);
+    const { stats, world, pod } = this;
+    track('death', { reason, metres: world.depthOf(pod.row) * METRES_PER_TILE, cargo_value: stats.cargoValue, money: Math.round(stats.money) });
+  }
+
   continueAfterDeath(): void {
     const { world, snapshot } = this;
     world.cells.set(snapshot.cells);
+    if (this.rocket) world.addRocketPad(); // it may have landed since the last stop
     this.terrain.redrawAll();
     this.stats = snapshot.stats.clone();
     this.pod.placeAt(snapshot.col, world.surfaceRow - 1);
     this.wasAtSurface = true;
-    this.usedPad = padAt(snapshot.col);
+    this.usedPad = this.padAt(snapshot.col);
     this.wentUnderground = false;
     this.gorlab?.sleep(); // its wounds stay
     this.guams?.reset(); // so do his, and he stays awake
@@ -654,10 +694,16 @@ export class GameScene extends Phaser.Scene {
     this.mode = 'play';
   }
 
-  newGame(): void {
+  // Moves this game to Previous game and starts another. False if there's no room to keep it.
+  newGame(): boolean {
+    if (!replaceGame(null)) return false;
     track('new_game');
-    clearSave();
-    clearProgress();
+    this.reload();
+    return true;
+  }
+
+  // Load whatever is in storage now.
+  reload(): void {
     const url = new URL(location.href);
     url.searchParams.delete('seed');
     location.href = url.toString();
@@ -665,19 +711,99 @@ export class GameScene extends Phaser.Scene {
 
   private takeSnapshot(): void {
     if (this.stats.fuel < FUEL.minSnapshot) return; // never roll back to a spot you can't leave
-    this.snapshot = { cells: this.world.cells.slice(), stats: this.stats.clone(), col: this.pod.col };
-    writeSave({ seed: this.world.seed, ...this.snapshot });
+    this.snapshot = this.surfaceNow();
+    this.write(false);
+  }
+
+  private surfaceNow(): Snapshot {
+    return { cells: this.world.cells.slice(), stats: this.stats.clone(), col: this.pod.col };
+  }
+
+  private write(inSpace: boolean): void {
+    writeSave({ seed: this.world.seed, ...this.snapshot, space: this.spaceState, inSpace });
     saveProgress(this.progress);
   }
 
+  // --- The rocket and space ---
+
+  private padAt(col: number): Pad | null {
+    const { col: c, width } = ROCKET_PAD;
+    if (this.rocket && col >= c && col < c + width) return ROCKET;
+    return BUILDINGS.find((b) => col >= b.col && col < b.col + b.width) ?? null;
+  }
+
+  private placeRocket(): void {
+    if (!this.textures.exists('rocket')) makeRocket(this);
+    this.rocket = this.add.image(0, 0, 'rocket').setOrigin(0.5, 1);
+    this.resetRocket();
+  }
+
+  private resetRocket(): void {
+    this.rocket!.setPosition((ROCKET_PAD.col + ROCKET_PAD.width / 2) * TILE, this.world.surfaceRow * TILE + 1);
+  }
+
+  launchRocket(): void {
+    this.mode = 'menu';
+    this.podView.sprite.setVisible(false);
+    blastOff(this, this.rocket!, () => this.goToSpace(false));
+  }
+
+  // This scene sleeps while the pod is in space. The space scene shares its stats and save.
+  private goToSpace(onTitle: boolean): void {
+    this.scene.launch('space', { onTitle });
+    this.scene.sleep();
+  }
+
+  // A stop at the station: where a lost pod rolls back to from now on.
+  saveInSpace(field: SpaceState): void {
+    this.snapshot.stats = this.stats.clone();
+    this.spaceState = field;
+    this.write(true);
+  }
+
+  keepProgress(): void {
+    saveProgress(this.progress);
+  }
+
+  // A boss's reward, safe even if the pod is lost before it gets back to the station.
+  rewardInSpace(amount: number): void {
+    this.stats.money += amount;
+    this.snapshot.stats.money += amount;
+    this.write(true);
+  }
+
+  rollBackInSpace(): SpaceState {
+    this.stats = this.snapshot.stats.clone();
+    return this.spaceState!;
+  }
+
+  returnToEarth(): void {
+    this.space = null;
+    this.scene.stop('space');
+    this.scene.wake();
+    this.input.keyboard!.resetKeys(); // keys held at launch
+    this.resetRocket();
+    this.podView.sprite.setVisible(true);
+    this.pod.placeAt(ROCKET_PAD.col + 1, this.world.surfaceRow - 1);
+    this.usedPad = ROCKET;
+    this.wasAtSurface = true;
+    this.wentUnderground = false;
+    this.cameras.main.fadeIn(500);
+    this.mode = 'play';
+    this.takeSnapshot();
+  }
 }
+
+type Pad = BuildingDef | { kind: 'rocket' };
+const ROCKET: Pad = { kind: 'rocket' };
+
+// ?space in dev: a throwaway world with Guams beaten and a well-equipped pod, for trying out space.
+// ?space=grob starts beside Grob instead, and goes back there with the same kit after losing a pod.
+const DEV_SPACE = import.meta.env.DEV && new URLSearchParams(location.search).has('space');
+export const DEV_GROB = DEV_SPACE && new URLSearchParams(location.search).get('space') === 'grob';
 
 function pick<T>(options: T[]): T {
   return options[Math.floor(Math.random() * options.length)];
-}
-
-function padAt(col: number): BuildingDef | null {
-  return BUILDINGS.find((b) => col >= b.col && col < b.col + b.width) ?? null;
 }
 
 function readUrlSeed(): number | null {

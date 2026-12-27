@@ -45,6 +45,8 @@ export interface GameState {
   stats: PodStats;
   progress: Progress;
   screen: string; // title, play, menu or dead
+  space: boolean; // up at the station, where Earth's depth means nothing
+  kept: boolean; // false for a world from a link, or the stand-in when a save won't open
 }
 
 let queue: QueuedEvent[] = [];
@@ -147,10 +149,14 @@ export function track(event: string, props: Props = {}): void {
     ...(tester ? { tester: true } : {}),
     ...props,
   };
-  if (SNAPSHOT_EVENTS.has(event) && stateSource) {
-    const state = stateSource();
+  const state = stateSource?.();
+  if (state?.space) {
+    properties.space = true;
+    delete properties.metres;
+  }
+  if (state && SNAPSHOT_EVENTS.has(event)) {
     properties.screen = state.screen;
-    properties.$set = snapshot(state);
+    if (state.kept) properties.$set = snapshot(state); // never over the player's real game
   }
   if (!live) {
     if (import.meta.env.DEV) console.debug('[stats]', event, properties);

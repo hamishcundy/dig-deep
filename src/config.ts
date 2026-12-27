@@ -61,7 +61,7 @@ export const PHYSICS = {
   fullCargoThrustPenalty: 0.3, // thrust lost with a full cargo bay (0.3 = 30%), scaled by how full it is
 };
 
-export type UpgradeKey = 'drill' | 'hull' | 'engine' | 'fuel' | 'cargo' | 'slots' | 'padding';
+export type UpgradeKey = 'drill' | 'hull' | 'engine' | 'fuel' | 'cargo' | 'slots' | 'padding' | 'air' | 'shield' | 'scanner';
 
 export interface UpgradeDef {
   name: string;
@@ -69,22 +69,29 @@ export interface UpgradeDef {
   format: (v: number) => string;
   prices?: number[]; // its own price ladder, instead of UPGRADE_PRICES
   skyOnly?: boolean; // not on sale until the sky opens
+  only?: 'earth' | 'space'; // sold in one place only, since it does nothing in the other
 }
 
 // Price of each level, shared by most upgrades. Levels from BASE_LEVELS on go on
 // sale when the sky opens.
 export const UPGRADE_PRICES = [500, 2500, 10000, 40000, 100000, 250000];
 export const BASE_LEVELS = 5;
+const SPACE_PRICES = [250000, 500000, 1000000, 2000000];
 
 export const UPGRADES: Record<UpgradeKey, UpgradeDef> = {
   drill: { name: 'Drill', values: [1, 1.4, 1.9, 2.6, 3.5, 4.5, 6], format: (v) => `x${v}` }, // drill speed multiplier
   hull: { name: 'Hull', values: [10, 15, 22, 32, 45, 60, 80], format: (v) => `${v}` }, // max hull
-  engine: { name: 'Engine', values: [1, 1.12, 1.25, 1.4, 1.55, 1.7, 1.85], format: (v) => `${Math.round(v * 100)}%` }, // thrust and top speed
+  engine: { name: 'Engine', values: [1, 1.12, 1.25, 1.4, 1.55, 1.7, 1.85], format: (v) => `${Math.round(v * 100)}%`, only: 'earth' }, // thrust and top speed
   fuel: { name: 'Fuel', values: [10, 15, 22, 32, 45, 60, 80], format: (v) => `${v}L` }, // tank litres
   cargo: { name: 'Cargo', values: [10, 15, 22, 32, 45, 60, 80], format: (v) => `${v}` }, // ore
   slots: { name: 'Item slots', values: [1, 2, 3, 4, 5], format: (v) => `${v}` }, // items carried
   // share of the shattering it prevents
-  padding: { name: 'Cargo padding', values: [0, 0.25, 0.5, 0.7, 0.85], format: (v) => `${Math.round(v * 100)}%`, prices: [50000, 100000, 200000, 400000], skyOnly: true },
+  padding: { name: 'Cargo padding', values: [0, 0.25, 0.5, 0.7, 0.85], format: (v) => `${Math.round(v * 100)}%`, prices: [50000, 100000, 200000, 400000], skyOnly: true, only: 'earth' },
+  air: { name: 'Air', values: [60, 100, 150, 210, 270], format: (v) => `${v} s`, prices: SPACE_PRICES, only: 'space' }, // seconds of air
+  // share of the damage from meteoroids and flares it blocks
+  shield: { name: 'Shield', values: [0, 0.25, 0.45, 0.6, 0.75], format: (v) => `${Math.round(v * 100)}%`, prices: SPACE_PRICES, only: 'space' },
+  // Tiles it reaches. Each level also picks up one more kind of ore, in order of price.
+  scanner: { name: 'Scanner', values: [0, 25, 40, 60, 90], format: (v) => (v ? `${v * METRES_PER_TILE} m` : 'none'), prices: SPACE_PRICES, only: 'space' },
 };
 
 export const FUEL = {
@@ -113,19 +120,21 @@ export const ECONOMY = {
 };
 
 // Single-use items, bought at the repair shop and carried in a few slots.
-export type ItemKey = 'fuel' | 'repair' | 'dynamite' | 'teleport' | 'thrusters';
+export type ItemKey = 'fuel' | 'repair' | 'dynamite' | 'teleport' | 'thrusters' | 'air';
 export interface ItemDef {
   name: string;
   icon: string; // texture key
   price?: number; // fixed price; refills are priced from the pod's tank or hull instead
   auto?: boolean; // used by itself rather than by the player
+  only?: 'earth' | 'space'; // sold in one place only
 }
 export const ITEMS: Record<ItemKey, ItemDef> = {
   fuel: { name: 'Reserve fuel', icon: 'icon-fuel' }, // fills the tank
   repair: { name: 'Repair kit', icon: 'item-repair' }, // restores the hull
   dynamite: { name: 'Dynamite', icon: 'item-dynamite', price: 250 }, // clears the tiles around the pod
-  teleport: { name: 'Teleport', icon: 'item-teleport', price: 1500 }, // back to the surface
-  thrusters: { name: 'Landing thrusters', icon: 'item-thrusters', price: 120, auto: true }, // brakes one hard landing
+  teleport: { name: 'Teleport', icon: 'item-teleport', price: 1500 }, // back to the surface, or the station
+  thrusters: { name: 'Landing thrusters', icon: 'item-thrusters', price: 120, auto: true, only: 'earth' }, // brakes one hard landing
+  air: { name: 'Air canister', icon: 'icon-air', price: 5000, only: 'space' }, // fills the air tank
 };
 export const MAX_ITEM_SLOTS = UPGRADES.slots.values[UPGRADES.slots.values.length - 1];
 export const ITEM_REFILL_MARKUP = 5; // a refill costs this many times a full fill or repair at the surface
@@ -202,6 +211,9 @@ export const BUILDINGS: BuildingDef[] = [
 
 export const SPAWN_COL = 18;
 
+// The rocket to space, on its own pad once Guams is beaten.
+export const ROCKET_PAD = { col: 20, width: 3 };
+
 export const DRILL = {
   baseTime: 0.35, // seconds to drill one dirt tile at the surface
   depthHardness: 1 / 150, // +100% drill time every 150 rows
@@ -216,6 +228,7 @@ export interface OreDef {
   color: number;
   sky?: boolean; // found on islands instead of underground, and fragile
   hoard?: boolean; // Guams' gold: only in his lair, never generated, doesn't shatter
+  space?: boolean; // only in asteroids (see src/space)
 }
 
 export const ORES: OreDef[] = [
@@ -232,6 +245,10 @@ export const ORES: OreDef[] = [
   { name: 'Sunstone', price: 5000, minDepth: 180, weight: 6, color: 0xffa81f, sky: true },
   { name: 'Stardust', price: 15000, minDepth: 240, weight: 5, color: 0xb9a8ff, sky: true },
   { name: 'Hoard', price: 40000, minDepth: Infinity, weight: 0, color: 0xffcf33, sky: true, hoard: true },
+  { name: 'Iridium', price: 8000, minDepth: Infinity, weight: 0, color: 0xc9d4ff, space: true },
+  { name: 'Comet Glass', price: 20000, minDepth: Infinity, weight: 0, color: 0x54f0d0, space: true },
+  { name: 'Nebulite', price: 50000, minDepth: Infinity, weight: 0, color: 0xff5fc8, space: true },
+  { name: 'Dark Matter', price: 150000, minDepth: Infinity, weight: 0, color: 0xa06bff, space: true },
 ];
 
 // Ground layers by depth. Each changes the look of dirt and tunnel walls.
