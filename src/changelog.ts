@@ -9,6 +9,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: 11,
+    title: 'iPhone fix',
+    notes: [
+      'The item buttons no longer get cut off in the installed iPhone app.',
+      'Taps land in the right place after you turn the phone.',
+    ],
+  },
+  {
     id: 10,
     title: 'Play stats',
     notes: ['The game now sends anonymous play stats, like how deep you get, to help improve it. No names or emails. Turn it off in the pause menu.'],
