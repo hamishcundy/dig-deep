@@ -328,6 +328,45 @@ class Sound {
     this.tone(226, 1.1, { type: 'triangle', gain: 0.12, to: 68 });
   }
 
+  // Grob: a deep machine groan when he wakes or is hit.
+  grobGroan(): void {
+    if (!this.ready) return;
+    this.tone(55, 1.3, { type: 'square', gain: 0.22, to: 38 });
+    this.tone(83, 1.1, { type: 'sawtooth', gain: 0.18, to: 57, at: 0.08 });
+    this.noise(0.9, { filter: 'bandpass', freq: 240, to: 90, gain: 0.5 });
+  }
+
+  // One of his lasers taking aim.
+  laserAim(): void {
+    if (!this.ready) return;
+    this.tone(420, 0.9, { type: 'triangle', gain: 0.1, to: 1500 });
+  }
+
+  // long: the four that swing round, which burn for a few seconds.
+  laser(long: boolean): void {
+    if (!this.ready) return;
+    this.tone(1300, 0.35, { type: 'sawtooth', gain: 0.16, to: 160 });
+    this.noise(0.3, { filter: 'highpass', freq: 2200, gain: 0.25 });
+    if (long) {
+      this.tone(96, 3.1, { type: 'sawtooth', gain: 0.14, to: 120 });
+      this.noise(3, { filter: 'bandpass', freq: 1500, gain: 0.12 });
+    }
+  }
+
+  // His hull slamming shut.
+  slam(): void {
+    if (!this.ready) return;
+    this.noise(0.3, { filter: 'lowpass', freq: 900, to: 100, gain: 1 });
+    for (const f of [70, 210, 318]) this.tone(f, 0.45, { gain: 0.2, to: f * 0.8 });
+  }
+
+  // Touching a shielded side.
+  zap(): void {
+    if (!this.ready) return;
+    this.tone(900, 0.16, { type: 'square', gain: 0.12, to: 120 });
+    this.noise(0.15, { filter: 'highpass', freq: 3500, gain: 0.3 });
+  }
+
   // Air: a hiss, from ice or a canister.
   air(): void {
     if (!this.ready) return;

@@ -66,6 +66,7 @@ export class Hud {
   private icons: Record<'air' | 'fuel' | 'hull' | 'cargo' | 'depth', Phaser.GameObjects.Image>;
   private air: Bar;
   private inSpace = false;
+  drop = 0; // px that messages move down, to clear a boss's bar
   private fuel: Bar;
   private hull: Bar;
   private cargo: Bar;
@@ -186,7 +187,7 @@ export class Hud {
       this.toastText.destroy();
     }
     const { width } = this.scene.scale;
-    const y = TOAST_Y + (this.inSpace ? ROW_H : 0);
+    const y = TOAST_Y + (this.inSpace ? ROW_H : 0) + this.drop;
     const text = this.scene.add
       .text(width / 2, y, message, textStyle(30, '#' + color.toString(16).padStart(6, '0')))
       .setStroke('#000000', 5)
@@ -203,7 +204,7 @@ export class Hud {
     }
     const { width } = this.scene.scale;
     const style = { ...textStyle(26, '#' + color.toString(16).padStart(6, '0')), align: 'center', wordWrap: { width: Math.min(560, width - 40) } };
-    const text = this.scene.add.text(width / 2, TOAST_Y + 38 + (this.inSpace ? ROW_H : 0), message, style).setStroke('#000000', 5).setOrigin(0.5, 0);
+    const text = this.scene.add.text(width / 2, TOAST_Y + 38 + (this.inSpace ? ROW_H : 0) + this.drop, message, style).setStroke('#000000', 5).setOrigin(0.5, 0);
     this.sayText = text;
     this.scene.tweens.add({ targets: text, alpha: 0, delay: hold, duration: 600, onComplete: () => text.destroy() });
   }

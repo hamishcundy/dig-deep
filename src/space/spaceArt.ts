@@ -1,6 +1,8 @@
 import type Phaser from 'phaser';
 import { TILE } from '../config';
+import { drawPlate } from '../scenes/grobArt';
 import { drawOre } from '../scenes/terrainArt';
+import { FONT } from '../ui/theme';
 import { mulberry32 } from '../world/World';
 import { Cell, STATION, type Field } from './Field';
 import { BELTS, FIRST_SPACE_ORE, SPACE_ORES, WELL, type Rock } from './config';
@@ -49,6 +51,7 @@ export function drawCell(ctx: Ctx, x: number, y: number, field: Field, col: numb
   ctx.clearRect(x, y, TILE, TILE);
   const cell = field.get(col, row);
   if (cell === Cell.Space || cell === Cell.Hull) return;
+  if (cell === Cell.Plate) return drawPlate(ctx, x, y, hash(col, row, 41), true, null);
   const palette = ROCK[field.rock(col, row)];
   const img = ctx.createImageData(TILE, TILE);
   const put = (i: number, [r, g, b]: Rgb, f = 1) => {
@@ -327,7 +330,7 @@ const MAP_KEY = 'space-map';
 
 // The map: explored rock, the belts' edges, the station and the pod (in tiles).
 // Returns its texture key.
-export function drawMap(scene: Phaser.Scene, field: Field, pod: { x: number; y: number }): string {
+export function drawMap(scene: Phaser.Scene, field: Field, pod: { x: number; y: number }, grob: 'hidden' | 'unknown' | 'found'): string {
   const px = 2; // canvas px per tile
   const size = field.size * px;
   const tex = scene.textures.exists(MAP_KEY) ? (scene.textures.get(MAP_KEY) as Phaser.Textures.CanvasTexture) : scene.textures.createCanvas(MAP_KEY, size, size)!;
@@ -345,6 +348,7 @@ export function drawMap(scene: Phaser.Scene, field: Field, pod: { x: number; y: 
       if (cell === Cell.Space || cell === Cell.Hull) rect('#1c2748', col, row, 1);
       else if (cell === Cell.Dug) rect('#141a30', col, row, 1);
       else if (cell === Cell.Ice) rect('#7fdcf7', col, row, 1);
+      else if (cell === Cell.Plate || cell === Cell.Armour) rect('#8b999e', col, row, 1);
       else if (cell >= Cell.FirstOre) rect(css(SPACE_ORES[cell - Cell.FirstOre].color), col, row, 1);
       else rect(css(rockColor(field.rock(col, row))), col, row, 1);
     }
@@ -357,6 +361,18 @@ export function drawMap(scene: Phaser.Scene, field: Field, pod: { x: number; y: 
       ctx.arc(well.x * px, well.y * px, r * px, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+  // Something big out there: a "?" until the player has met Grob.
+  const site = field.grob;
+  if (site && grob === 'unknown') {
+    ctx.font = `34px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#000000';
+    ctx.strokeText('?', site.x * px, site.y * px);
+    ctx.fillStyle = '#7dffb4';
+    ctx.fillText('?', site.x * px, site.y * px);
   }
   const { x, y } = field.mid;
   ctx.strokeStyle = 'rgba(255,255,255,0.3)';

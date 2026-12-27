@@ -43,6 +43,7 @@ export class AsteroidView {
   dug(col: number, row: number): void {
     const changed = new Set<Phaser.Textures.CanvasTexture>();
     for (const [c, r] of [[col, row], [col, row - 1], [col + 1, row], [col, row + 1], [col - 1, row]]) {
+      if (this.field.inGrob(c, r)) continue; // GrobView draws him
       const tex = this.chunks.get(`${Math.floor(c / CHUNK)},${Math.floor(r / CHUNK)}`)?.tex;
       if (!tex) continue;
       drawCell(tex.getContext(), (c % CHUNK) * TILE, (r % CHUNK) * TILE, this.field, c, r);
@@ -67,6 +68,7 @@ export class AsteroidView {
     const cells: [number, number][] = [];
     for (let r = 0; r < CHUNK; r++) {
       for (let c = 0; c < CHUNK; c++) {
+        if (this.field.inGrob(i * CHUNK + c, j * CHUNK + r)) continue;
         const cell = this.field.get(i * CHUNK + c, j * CHUNK + r);
         if (cell !== Cell.Space && cell !== Cell.Hull) cells.push([c, r]);
       }

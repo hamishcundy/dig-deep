@@ -1,7 +1,7 @@
 import type { BuildingKind } from '../config';
 import { fromBase64, toBase64 } from '../game/base64';
 import { mulberry32 } from '../world/World';
-import { BELTS, ICE_SHARE, ORE_SHARE, SPACE, WELL, type Belt, type Rock } from './config';
+import { BELTS, GROB, ICE_SHARE, ORE_SHARE, SPACE, WELL, type Belt, type Rock } from './config';
 
 // The asteroid field: a square grid of cells with a station in the middle and
 // belts of asteroids round it. Cell ids are stored in saves, so existing ones
@@ -12,6 +12,8 @@ export const Cell = {
   Rock: 2,
   Hull: 3, // the station: solid, can't be drilled
   Ice: 4, // holds air
+  Plate: 5, // Grob's hull, or a piece of his wreck
+  Armour: 6, // a part of Grob that can't be drilled; never in a save
   FirstOre: 8, // SPACE_ORES[i] is cell FirstOre + i
 } as const;
 const KIND = 31;
@@ -33,7 +35,8 @@ export interface SpaceState {
   cells: Uint8Array;
   seen: Uint8Array; // explored squares, SPACE.seenCell tiles each: 0 or 1
   asteroids: Asteroid[];
-  reserved: Site[]; // gravity wells, and a place kept clear for Grob
+  reserved: Site[]; // gravity wells, and Grob's place
+  wreck?: boolean; // Grob's wreck has been added
 }
 
 export interface Site {
@@ -41,6 +44,14 @@ export interface Site {
   x: number;
   y: number;
   r: number;
+}
+
+// Grob's cells, laid over the field while he's alive, so saves never hold them.
+export interface Overlay {
+  col: number;
+  row: number;
+  size: number;
+  cells: Uint8Array;
 }
 
 export type BayKind = BuildingKind | 'rocket';
@@ -63,6 +74,7 @@ export class Field {
   readonly station: { col: number; row: number }; // top-left cell
   readonly mid: { x: number; y: number }; // the station's middle, in tiles
   readonly bays: Bay[];
+  overlay: Overlay | null = null;
   private state: SpaceState;
 
   constructor(from: number | SpaceState) {
@@ -104,6 +116,8 @@ export class Field {
   // Outside the field is solid, so the pod can't leave it.
   get(col: number, row: number): number {
     if (!this.inside(col, row)) return Cell.Hull;
+    const i = this.overlayIndex(col, row);
+    if (i >= 0) return this.overlay!.cells[i];
     return this.state.cells[row * this.size + col] & KIND;
   }
 
@@ -113,12 +127,29 @@ export class Field {
 
   drillable(col: number, row: number): boolean {
     const cell = this.get(col, row);
-    return cell >= Cell.Rock && cell !== Cell.Hull;
+    return cell >= Cell.Rock && cell !== Cell.Hull && cell !== Cell.Armour;
   }
 
   dig(col: number, row: number): void {
+    const o = this.overlayIndex(col, row);
+    if (o >= 0) {
+      this.overlay!.cells[o] = Cell.Dug;
+      return;
+    }
     const i = row * this.size + col;
-    this.state.cells[i] = (this.state.cells[i] & ~KIND) | Cell.Dug;
+    const scrap = this.get(col, row) === Cell.Plate; // nothing behind it
+    this.state.cells[i] = scrap ? Cell.Space : (this.state.cells[i] & ~KIND) | Cell.Dug;
+  }
+
+  // Whether a cell is part of Grob, dug or not.
+  inGrob(col: number, row: number): boolean {
+    return this.overlayIndex(col, row) >= 0;
+  }
+
+  private overlayIndex(col: number, row: number): number {
+    const o = this.overlay;
+    if (!o || col < o.col || col >= o.col + o.size || row < o.row || row >= o.row + o.size) return -1;
+    return (row - o.row) * o.size + col - o.col;
   }
 
   rock(col: number, row: number): Rock {
@@ -126,7 +157,7 @@ export class Field {
   }
 
   hardness(col: number, row: number): number {
-    return BELTS[this.belt(col, row)].hardness;
+    return this.get(col, row) === Cell.Plate ? GROB.hardness : BELTS[this.belt(col, row)].hardness;
   }
 
   private belt(col: number, row: number): number {
@@ -139,6 +170,39 @@ export class Field {
 
   get wells(): Site[] {
     return this.state.reserved.filter((s) => s.kind === 'well');
+  }
+
+  // The cell in Grob's middle.
+  get grob(): Site | null {
+    return this.state.reserved.find((s) => s.kind === 'grob') ?? null;
+  }
+
+  // Whether any of the outer belt has been explored.
+  get reachedDeep(): boolean {
+    const n = seenSize(this.size);
+    const { x, y } = this.mid;
+    return this.state.seen.some((v, i) => v === 1 && Math.hypot(((i % n) + 0.5) * SPACE.seenCell - x, (Math.floor(i / n) + 0.5) * SPACE.seenCell - y) > BELTS[2].from + SPACE.seenRadius);
+  }
+
+  // Leaves Grob's wreck to mine, once. Fields saved before he fell get it when they load.
+  addWreck(): void {
+    const site = this.grob;
+    if (!site || this.state.wreck) return;
+    this.state.wreck = true;
+    const rand = mulberry32(this.state.seed ^ 0x6b0b);
+    const half = (GROB.size - 1) / 2;
+    const spots: number[] = [];
+    for (let r = -half; r <= half; r++) {
+      for (let c = -half; c <= half; c++) {
+        const i = (site.y + r) * this.size + site.x + c;
+        const d = Math.hypot(c, r);
+        if (d < 3) spots.push(i);
+        else if (rand() < GROB.hullShare) this.state.cells[i] = (2 << 5) | Cell.Plate;
+      }
+    }
+    // What he had collected, in a lump where his eye was.
+    spots.sort(() => rand() - 0.5);
+    spots.forEach((i, n) => (this.state.cells[i] = (2 << 5) | (n < GROB.wreckOre ? Cell.FirstOre + 3 : Cell.Rock)));
   }
 
   // The belt a point is in, by its distance from the station.
@@ -347,5 +411,5 @@ export function unpackSpace(o: ReturnType<typeof JSON.parse>): SpaceState {
     const [x, y, r, belt, ore, gen] = a;
     return { x, y, r, belt, ore, gen };
   });
-  return { seed: o.seed, size: o.size, cells, seen, asteroids, reserved: o.reserved ?? [] };
+  return { seed: o.seed, size: o.size, cells, seen, asteroids, reserved: o.reserved ?? [], wreck: o.wreck === true };
 }

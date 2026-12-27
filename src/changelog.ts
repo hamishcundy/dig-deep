@@ -9,6 +9,15 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: 9,
+    title: 'Grob',
+    notes: [
+      'A machine the size of a station drifts in deep space, and it wants your pod. Fly out that far and your map marks the place.',
+      'Take dynamite and a good drill. Damage you do stays between trips.',
+      'Beat him for $5,000,000 and the wreck.',
+    ],
+  },
+  {
     id: 8,
     title: 'Space',
     notes: [

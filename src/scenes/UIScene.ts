@@ -4,6 +4,7 @@ import { sound } from '../audio/sound';
 import { lastBackupAt, lastGood, movedBy, noteBackup, openCopy, pickBackupFile, playedGame, previousGame, replaceGame, saveBackupFile, type GameCopy } from '../game/backup';
 import { isSaving } from '../game/save';
 import { Joystick } from '../input/Joystick';
+import { BossBar } from '../ui/BossBar';
 import { Hud } from '../ui/Hud';
 import { ItemBar } from '../ui/ItemBar';
 import { ScanArrows } from '../ui/ScanArrows';
@@ -24,6 +25,7 @@ const TITLE = 'Dig Deep';
 export class UIScene extends Phaser.Scene {
   joystick!: Joystick;
   private hud!: Hud;
+  private bossBar!: BossBar;
   private panel!: Panel;
   private glow!: Phaser.GameObjects.Image;
   private itemBar!: ItemBar;
@@ -49,6 +51,7 @@ export class UIScene extends Phaser.Scene {
     this.input.addPointer(2);
     this.joystick = new Joystick(this);
     this.hud = new Hud(this);
+    this.bossBar = new BossBar(this);
     this.panel = new Panel(this);
     this.makePauseButton();
     this.makeGlow();
@@ -111,11 +114,17 @@ export class UIScene extends Phaser.Scene {
       time,
       delta / 1000,
     );
+    this.showBossBar();
     this.itemBar.update(stats.items, stats.itemSlots);
     this.scanArrows.update(space?.scan ?? []);
     this.markThreats(space?.threats ?? [], time);
     const critical = fuelState === 'critical' || space?.airState === 'critical';
     this.glow.setVisible(critical).setAlpha(0.7 + 0.3 * Math.sin(time / 180));
+  }
+
+  // Messages move down to clear it.
+  private showBossBar(): void {
+    this.hud.drop = this.bossBar.update(this.gameScene.space?.boss ?? null);
   }
 
   // A flashing "!" at the edge of the screen where each meteoroid will come in.
@@ -129,10 +138,11 @@ export class UIScene extends Phaser.Scene {
     });
   }
 
-  // Seconds of life left once the air is gone, or null to hide it.
-  countdown(seconds: number | null): void {
+  // Seconds of life left once the air is gone, or until Grob crushes the pod; null hides it.
+  // low: in the bottom half, clear of what he says.
+  countdown(seconds: number | null, low = false): void {
     const { width, height } = this.scale;
-    this.countdownText.setText(seconds === null ? '' : `${seconds}`).setPosition(width / 2, height * 0.32);
+    this.countdownText.setText(seconds === null ? '' : `${seconds}`).setPosition(width / 2, height * (low ? 0.69 : 0.32));
   }
 
   // A big flashing "!" and a message, while the game camera shakes.
@@ -151,10 +161,12 @@ export class UIScene extends Phaser.Scene {
   }
 
   toast(message: string, color?: number, hold?: number): void {
+    this.showBossBar();
     this.hud.toast(message, color, hold);
   }
 
   say(message: string, color?: number, hold?: number): void {
+    this.showBossBar();
     this.hud.say(message, color, hold);
   }
 
@@ -502,17 +514,15 @@ export class UIScene extends Phaser.Scene {
   }
 
   // After a boss falls: what the run took, then carry on in the same world or start again.
-  showEnding(summary: { boss: 'gorlab' | 'guams'; reward: number; playTime: number; trips: number; deaths: number }): void {
+  showEnding(summary: { boss: keyof typeof ENDINGS; reward: number; playTime: number; trips: number; deaths: number }): void {
     const minutes = Math.round(summary.playTime / 60);
     const time = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
-    const gorlab = summary.boss === 'gorlab';
+    const { title, text } = ENDINGS[summary.boss];
     this.showPanel({
-      title: gorlab ? 'Gorlab is defeated' : 'Guams is defeated',
+      title,
       lines: [
-        gorlab
-          ? 'You reached the bottom of the world and won. The sky has opened above you, too: fly up.'
-          : 'You reached the top of the sky and won. His hoard is yours: dig it out and sell it. A rocket has landed at the surface, too.',
-        ...(gorlab ? [['Reward', `$${summary.reward.toLocaleString()}`] as [string, string]] : []),
+        text,
+        ...(summary.reward ? [['Reward', `$${summary.reward.toLocaleString()}`] as [string, string]] : []),
         ['Time played', time],
         ['Trips', `${summary.trips}`],
         ['Pods lost', `${summary.deaths}`],
@@ -537,6 +547,12 @@ export class UIScene extends Phaser.Scene {
     });
   }
 }
+
+const ENDINGS = {
+  gorlab: { title: 'Gorlab is defeated', text: 'You reached the bottom of the world and won. The sky has opened above you, too: fly up.' },
+  guams: { title: 'Guams is defeated', text: 'You reached the top of the sky and won. His hoard is yours: dig it out and sell it. A rocket has landed at the surface, too.' },
+  grob: { title: 'Grob is defeated', text: 'You cleared deep space and won. Dark Matter is left in his wreck: dig it out and sell it.' },
+};
 
 function cashOf(copy: GameCopy): string {
   const save = openCopy(copy);

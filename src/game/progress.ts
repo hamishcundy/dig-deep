@@ -13,13 +13,16 @@ export interface Progress {
   guamsAwake: boolean; // once woken, he stays awake until beaten
   guamsHits: number;
   guamsDefeated: boolean;
+  grobFound: boolean;
+  grobHits: number;
+  grobDefeated: boolean;
   playTime: number; // seconds
   trips: number; // returns to the surface from underground
   deaths: number;
 }
 
 export function loadProgress(seed: number): Progress {
-  const fresh: Progress = { seed, gorlabHits: 0, gorlabDefeated: false, guamsStirs: 0, guamsAwake: false, guamsHits: 0, guamsDefeated: false, playTime: 0, trips: 0, deaths: 0 };
+  const fresh: Progress = { seed, gorlabHits: 0, gorlabDefeated: false, guamsStirs: 0, guamsAwake: false, guamsHits: 0, guamsDefeated: false, grobFound: false, grobHits: 0, grobDefeated: false, playTime: 0, trips: 0, deaths: 0 };
   try {
     const o = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? 'null');
     return o && o.seed === seed ? { ...fresh, ...o } : fresh;

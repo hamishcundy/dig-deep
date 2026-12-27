@@ -99,7 +99,10 @@ export class GameScene extends Phaser.Scene implements Level {
     if (this.progress.gorlabDefeated) this.world.openSky();
     if (this.progress.guamsDefeated) this.world.addRocketPad();
     this.stats = resumed ? save.stats : new PodStats();
-    if (DEV_SPACE) {
+    if (DEV_GROB) {
+      Object.assign(this.stats, { levels: { ...this.stats.levels, drill: 5, hull: 5, engine: 5, fuel: 5, cargo: 5, slots: 4, air: 3, shield: 2 } });
+      Object.assign(this.stats, { money: 600000, fuel: this.stats.fuelCapacity, hull: this.stats.maxHull, items: Array(5).fill('dynamite') });
+    } else if (DEV_SPACE) {
       Object.assign(this.stats, { money: 600000, levels: { ...this.stats.levels, drill: 5, hull: 5, engine: 5, fuel: 5, cargo: 5, slots: 3 } });
       Object.assign(this.stats, { fuel: this.stats.fuelCapacity, hull: this.stats.maxHull, items: ['dynamite', 'teleport'] });
     }
@@ -147,7 +150,7 @@ export class GameScene extends Phaser.Scene implements Level {
     this.ui.events.once('create', () => {
       this.controls = new Controls(this, this.ui.joystick);
       if (failed) this.ui.showSaveProblem();
-      else if (inSpace) this.goToSpace(true); // it shows the title once it's ready
+      else if (inSpace || DEV_GROB) this.goToSpace(true); // it shows the title once it's ready
       else this.ui.showTitle(resumed);
     });
     this.game.events.on(Phaser.Core.Events.HIDDEN, () => (this.space ?? this).pause()); // e.g. switching apps on a phone
@@ -741,6 +744,17 @@ export class GameScene extends Phaser.Scene implements Level {
     this.write(true);
   }
 
+  keepProgress(): void {
+    saveProgress(this.progress);
+  }
+
+  // A boss's reward, safe even if the pod is lost before it gets back to the station.
+  rewardInSpace(amount: number): void {
+    this.stats.money += amount;
+    this.snapshot.stats.money += amount;
+    this.write(true);
+  }
+
   rollBackInSpace(): SpaceState {
     this.stats = this.snapshot.stats.clone();
     return this.spaceState!;
@@ -767,7 +781,9 @@ type Pad = BuildingDef | { kind: 'rocket' };
 const ROCKET: Pad = { kind: 'rocket' };
 
 // ?space in dev: a throwaway world with Guams beaten and a well-equipped pod, for trying out space.
+// ?space=grob starts beside Grob instead, and goes back there with the same kit after losing a pod.
 const DEV_SPACE = import.meta.env.DEV && new URLSearchParams(location.search).has('space');
+export const DEV_GROB = DEV_SPACE && new URLSearchParams(location.search).get('space') === 'grob';
 
 function pick<T>(options: T[]): T {
   return options[Math.floor(Math.random() * options.length)];

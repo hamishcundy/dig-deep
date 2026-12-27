@@ -93,6 +93,42 @@ export const WELL = {
   ores: [0, 15, 50, 35],
 };
 
+// Grob: a machine cube in deep space. Drill through his hull to the eye in the
+// middle and blow it up. Each hit throws the pod out and shields that side.
+export const GROB = {
+  size: 11, // tiles each way
+  core: 3, // the eye's housing, in the middle
+  hits: 6, // to beat him; damage stays between trips
+  shieldedSides: 2, // the last sides he was hit from can't be drilled
+  hardness: 10, // of his hull; deep space rock is 7
+  hitRange: 1.1, // tiles from the housing that dynamite still hurts him
+  wakeRange: 15, // tiles from his middle
+  sleepRange: 20,
+  fightZoom: 0.7, // the camera zooms out this much, so he and the space round him fit a phone
+  frame: 0.5, // how far the camera looks from the pod towards him: 0.5 is halfway
+  crush: { after: 7, damage: 20 }, // seconds in his hull before the tunnel shuts
+  eject: { time: 0.22, out: 1.7, speed: 6 }, // thrown out: seconds, tiles clear of the hull, tiles/s after
+  stun: 1.6, // seconds without attacks after a hit
+  shield: { reach: 0.55, damage: 8, knock: 8, again: 0.6 }, // touching a shielded side
+  laser: {
+    warning: 1.1, // seconds the thin line shows
+    lock: 0.45, // seconds of that it follows the pod before it holds still
+    lead: 0.25, // aims this many seconds ahead of the pod
+    burn: 0.35, // seconds it fires
+    width: 0.2, // tiles either side of the line
+    damage: 15,
+    length: 26, // tiles
+  },
+  gap: [2, 1.7, 1.5], // seconds between attacks at each mood: green, orange, red
+  volley: [1, 2, 2], // lasers aimed each time
+  between: 0.4, // seconds between the lasers of a volley
+  // Every other attack when he's red: all four lasers swing out from his sides.
+  sweep: { warning: 1.3, time: 3.2, from: 132, to: -8, again: 0.8 }, // degrees from each corner's diagonal
+  reward: 5000000,
+  hullShare: 0.55, // wreck: share of his blocks left to mine
+  wreckOre: 14, // wreck: cells of Dark Matter in it
+};
+
 export const ORE_SHARE = 0.18; // of an asteroid's cells
 export const ICE_SHARE = 0.02;
 
