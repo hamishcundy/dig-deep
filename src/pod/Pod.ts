@@ -75,6 +75,19 @@ export class Pod {
     this.grounded = true;
   }
 
+  // Where it was last clear of the ground: mid-drill it's part way into a tile.
+  get spot(): { x: number; y: number } {
+    return this.drill ? { x: this.drill.fromX, y: this.drill.fromY } : { x: this.x, y: this.y };
+  }
+
+  // Back to a spot, at rest.
+  returnTo({ x, y }: { x: number; y: number }): void {
+    this.placeAt(0, 0);
+    this.x = x;
+    this.y = y;
+    this.grounded = false;
+  }
+
   get drillDir(): DrillDir | null {
     return this.drill?.dir ?? null;
   }

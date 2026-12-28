@@ -1,7 +1,7 @@
 import { ECONOMY, ORES } from '../config';
 import { isIos } from '../pwa';
 import { PROGRESS_KEY } from './progress';
-import { parseSave, SAVE_KEY, stopSaving, type SaveData } from './save';
+import { parseSave, SAVE_KEY, SPOT_KEY, stopSaving, type SaveData } from './save';
 
 // Copies of the game: the last save that opened, the game before this one, and
 // backup files. A copy holds the save and progress exactly as stored, so an old
@@ -67,6 +67,7 @@ export function replaceGame(next: GameCopy | null): boolean {
     [PREVIOUS_KEY, previous],
     [SAVE_KEY, next?.save ?? null],
     [PROGRESS_KEY, next?.progress ?? null],
+    [SPOT_KEY, null],
   ];
   const before = changes.map(([key]): [string, string | null] => [key, read(key)]);
   try {

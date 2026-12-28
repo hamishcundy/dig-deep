@@ -1,16 +1,17 @@
 import Phaser from 'phaser';
-import { Grob, type GrobBlast } from '../boss/Grob';
+import { Grob, type GrobBlast, type Side } from '../boss/Grob';
 import { LINES, TIPS } from '../boss/grobLines';
 import { track } from '../analytics';
 import { sound } from '../audio/sound';
-import { DYNAMITE_RADIUS, ECONOMY, FUEL, METRES_PER_TILE, TILE, type ItemKey } from '../config';
+import { DYNAMITE_RADIUS, ECONOMY, FUEL, KITS_PER_FIGHT, METRES_PER_TILE, TILE, type ItemKey } from '../config';
 import type { PodStats } from '../game/PodStats';
 import { refill } from '../game/refill';
+import { clearSpot, writeSpot, type Spot } from '../game/spot';
 import { Controls } from '../input/Controls';
 import { AsteroidView } from '../space/AsteroidView';
 import { blastOff } from '../space/blastOff';
 import { FIRST_SPACE_ORE, GROB, SPACE, SPACE_ORES } from '../space/config';
-import { Cell, Field, STATION, type Bay } from '../space/Field';
+import { Cell, Field, STATION, type Bay, type SpaceState } from '../space/Field';
 import { drawMap, makeBackdrop, makeEarth, makeRocket, makeStation, rockColor, STATION_PAD } from '../space/spaceArt';
 import { Hazards } from '../space/Hazards';
 import { HazardView } from '../space/HazardView';
@@ -22,6 +23,7 @@ import { DEV_GROB, type GameScene } from './GameScene';
 import { moodColor } from './grobArt';
 import { GrobView } from './GrobView';
 import type { Alarm, Level } from './Level';
+import { LockView } from './LockView';
 import type { UIScene } from './UIScene';
 
 const NO_INPUT = { x: 0, y: 0 };
@@ -29,6 +31,25 @@ const ICE_BLUE = 0x7fdcf7;
 const WARN = 0xff8a3b;
 const ALERT = 0xff3b3b;
 const PLATE_GREY = 0xa2b0b5;
+
+// The pod and everything round it at one moment.
+interface Here {
+  field: SpaceState;
+  stats: PodStats;
+  x: number;
+  y: number;
+  air: number;
+  airless: number;
+}
+
+// The fight with Grob, from when the pod is in range until it's over or the pod gets away.
+interface Fight {
+  hits: number; // his wounds when it began: losing the pod puts them back
+  shielded: Side[];
+  door: Here; // for trying again
+  wall: LockView | null; // keeps the pod near him; null once the dynamite has run out
+  kits: number; // repair kits used
+}
 
 export interface ScanHit {
   angle: number; // radians, from the pod
@@ -58,6 +79,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
   private hazardView!: HazardView;
   private grob: Grob | null = null; // null once defeated
   private grobView: GrobView | null = null;
+  private fight: Fight | null = null;
   private grobTips = new Set<string>(); // shown this visit
   private winning = false; // he's breaking up: nothing else happens until the ending shows
   private baseZoom = 1;
@@ -82,11 +104,12 @@ export class SpaceScene extends Phaser.Scene implements Level {
   }
 
   // onTitle: the save was made here, so the title screen shows over the station.
-  create({ onTitle }: { onTitle: boolean }): void {
+  // spot: where the player left off, if that was away from the station.
+  create({ onTitle, spot }: { onTitle: boolean; spot: Spot | null }): void {
     this.earth = this.scene.get('game') as GameScene;
     this.ui = this.scene.get('ui') as UIScene;
     const firstVisit = !this.earth.spaceState;
-    this.field = new Field(this.earth.spaceState ?? Math.floor(Math.random() * 1e9));
+    this.field = new Field(spot?.data.space ?? this.earth.spaceState ?? Math.floor(Math.random() * 1e9));
     this.mode = onTitle ? 'title' : 'play';
     this.air = this.stats.value('air');
     this.airless = 0;
@@ -102,10 +125,16 @@ export class SpaceScene extends Phaser.Scene implements Level {
 
     this.grob = null;
     this.grobView = null;
+    this.fight = null;
     this.drawScenery();
     this.rocks = new AsteroidView(this, this.field);
     this.pod = new SpacePod(this.field, 0, 0);
     this.goToStation();
+    if (spot) {
+      this.pod.returnTo(spot);
+      this.air = spot.air ?? this.air;
+      this.airless = spot.airless ?? 0;
+    }
     this.podView = new SpacePodView(this, this.pod);
     this.hazards = new Hazards(this.field);
     this.hazardView = new HazardView(this, this.field, this.hazards);
@@ -158,6 +187,23 @@ export class SpaceScene extends Phaser.Scene implements Level {
             : [bay.col + bay.cols - 0.2, bay.row - 0.5, 1];
       this.add.text(x * TILE, y * TILE, bay.name, textStyle(20)).setOrigin(origin, 0.5).setStroke('#000000', 4).setResolution(3).setDepth(2);
     }
+  }
+
+  private here(): Here {
+    return { field: this.field.save(), stats: this.stats.clone(), ...this.pod.spot, air: this.air, airless: this.airless };
+  }
+
+  // Remember this spot, in case the game doesn't come back from being put away.
+  // Mid-fight that's the start of the fight, since Grob's moves aren't kept.
+  keepSpot(): void {
+    if ((this.mode !== 'play' && this.mode !== 'menu') || this.winning) return;
+    const { fight, earth } = this;
+    const { field, stats, ...pod } = fight?.door ?? this.here();
+    writeSpot({
+      data: { seed: earth.world.seed, cells: earth.world.cells, stats, col: earth.pod.col, space: field, inSpace: true },
+      ...pod,
+      ...(fight ? { wounds: { grobHits: fight.hits } } : {}),
+    });
   }
 
   // Grob lies in a place every field keeps clear, or his wreck does once he's beaten.
@@ -214,6 +260,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
     if (!playing) pod.thrust = NO_INPUT;
     this.updateAlarms(playing);
     this.easeCamera(dt);
+    this.fight?.wall?.update(dt);
 
     const push = Math.hypot(pod.thrust.x, pod.thrust.y);
     const cell = pod.drillCell;
@@ -254,12 +301,14 @@ export class SpaceScene extends Phaser.Scene implements Level {
     const stick = (hadFuel || this.inZone) && !this.grob?.throwing ? this.controls.read() : NO_INPUT;
     const dug = pod.update(dt, stick, stats.drillSpeed);
     if (dug) this.onDug(dug);
+    if (this.fight?.wall && !this.grob?.throwing) pod.keepWithin(this.grob!.mid, GROB.lockRange);
     if (pod.bump > SPACE.bumpSpeed * TILE) {
       this.cameras.main.shake(90, 0.003);
       sound.land(pod.bump / TILE);
     }
     field.explore(pod.cx / TILE, pod.cy / TILE);
     this.updateScan(dt);
+    this.updateFight();
     if (this.grob && this.updateGrob(dt)) return; // destroyed by him
     if (!this.grob?.awake && this.updateHazards(dt)) return; // destroyed
 
@@ -288,6 +337,56 @@ export class SpaceScene extends Phaser.Scene implements Level {
   get boss(): BossState | null {
     const { grob } = this;
     return grob?.awake ? { name: 'GROB', left: GROB.hits - grob.hits, hits: GROB.hits, color: moodColor(grob.mood) } : null;
+  }
+
+  // Once he's awake with the pod in range, it can't get away. It can if the
+  // dynamite runs out, since then the fight can't be won.
+  private updateFight(): void {
+    const { grob, fight } = this;
+    const armed = this.stats.items.includes('dynamite');
+    if (!fight) {
+      if (!grob?.awake || !armed || !this.nearGrob) return;
+      const wall = new LockView(this, 'grob');
+      wall.drawRing(grob.mid, GROB.lockRange);
+      const started: Fight = { hits: grob.hits, shielded: [...grob.shielded], door: this.here(), wall, kits: 0 };
+      this.fight = started;
+      sound.slam();
+      this.time.delayedCall(2100, () => this.fight === started && started.wall && this.mode === 'play' && this.ui.toast('The way out is shut', WARN, 2000));
+      return;
+    }
+    if (fight.wall && !armed && !grob?.throwing) {
+      this.openWay();
+      this.time.delayedCall(1200, () => this.fight === fight && this.mode === 'play' && this.ui.toast('No dynamite. The exit is open', 0xffc531, 3000));
+    }
+    if (!fight.wall && !this.nearGrob) this.fight = null; // out alive: his wounds stay
+  }
+
+  private get nearGrob(): boolean {
+    const { mid } = this.grob!;
+    return Math.hypot(this.pod.cx / TILE - mid.x, this.pod.cy / TILE - mid.y) < GROB.lockRange;
+  }
+
+  private openWay(): void {
+    this.fight?.wall?.destroy();
+    if (this.fight) this.fight.wall = null;
+  }
+
+  private endFight(): void {
+    this.openWay();
+    this.fight = null;
+  }
+
+  get canRetry(): boolean {
+    return this.fight !== null;
+  }
+
+  // Back to the start of the fight, with everything the pod had then.
+  retryFight(): void {
+    const { door } = this.fight!;
+    track('boss_retry', { boss: 'grob' });
+    this.field.restore(door.field);
+    this.earth.stats = door.stats.clone();
+    this.resetAround(door);
   }
 
   // Returns true if he destroyed the pod.
@@ -319,8 +418,9 @@ export class SpaceScene extends Phaser.Scene implements Level {
       sound.zap();
       this.tip('closed', 0);
     }
+    if (frame.reason === 'laser' && this.stats.value('shield') > 0) this.tip('pierce', 0);
     const reason = { laser: 'Shot by Grob', crush: 'Crushed by Grob', shield: 'Burned by Grob' }[frame.reason ?? 'laser'];
-    return frame.damage > 0 && this.damagePod(frame.damage * (1 - this.stats.value('shield')), reason);
+    return frame.damage > 0 && this.damagePod(frame.damage, reason);
   }
 
   private onGrobBlast(result: GrobBlast): void {
@@ -343,6 +443,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
     const { progress } = this.earth;
     this.winning = true;
     progress.grobDefeated = true;
+    this.endFight();
     this.earth.keepProgress();
     this.earth.rewardInSpace(GROB.reward);
     this.ui.countdown(null);
@@ -560,11 +661,11 @@ export class SpaceScene extends Phaser.Scene implements Level {
   // --- Level: what the interface calls ---
 
   useItem(slot: number): void {
-    const key = this.stats.items[slot];
+    const key = this.stats.itemStacks[slot]?.key;
     if (this.mode !== 'play' || !key || this.grob?.throwing || this.winning) return;
     const refused = this.applyItem(key);
     if (refused === null) {
-      this.stats.items.splice(slot, 1);
+      this.stats.takeItem(key);
       track('item_used', { item: key });
     } else {
       this.ui.toast(refused, WARN);
@@ -576,8 +677,14 @@ export class SpaceScene extends Phaser.Scene implements Level {
   private applyItem(key: ItemKey): string | null {
     switch (key) {
       case 'fuel':
-      case 'repair':
         return refill(this.stats, key);
+      case 'repair': {
+        const { fight } = this;
+        if (fight && fight.kits >= KITS_PER_FIGHT) return 'One repair kit per fight';
+        const refused = refill(this.stats, key);
+        if (refused === null && fight) fight.kits++;
+        return refused;
+      }
       case 'air':
         if (this.air >= this.stats.value('air') - 0.5) return 'Air is full';
         this.air = this.stats.value('air');
@@ -587,8 +694,10 @@ export class SpaceScene extends Phaser.Scene implements Level {
         this.blast();
         return null;
       case 'teleport':
+        if (this.fight?.wall) return "Teleport won't work here";
         if (this.inZone) return 'Already at the station';
         this.goToStation();
+        this.endFight();
         this.calmGrob();
         this.hazards.reset();
         this.cameras.main.centerOn(this.pod.cx, this.pod.cy);
@@ -623,7 +732,7 @@ export class SpaceScene extends Phaser.Scene implements Level {
     sound.boom();
   }
 
-  // He goes back to sleep, wounds and all, when the pod is lost or teleports away.
+  // He goes back to sleep when the pod is lost or teleports away.
   private calmGrob(): void {
     if (!this.grob) return;
     this.grob.calm();
@@ -675,6 +784,12 @@ export class SpaceScene extends Phaser.Scene implements Level {
 
   private die(reason: string): void {
     this.mode = 'dead';
+    // His wounds go back to what they were, or players could win by losing.
+    if (this.fight && this.grob) {
+      this.grob.heal(this.fight.hits, this.fight.shielded);
+      this.earth.progress.grobHits = this.fight.hits;
+    }
+    clearSpot();
     this.earth.countDeath(reason, { trip_furthest_m: this.furthest });
     this.ui.countdown(null);
     this.ui.say(''); // clears any tip still showing
@@ -687,18 +802,24 @@ export class SpaceScene extends Phaser.Scene implements Level {
   continueAfterDeath(): void {
     this.field.restore(this.earth.rollBackInSpace());
     if (this.earth.progress.grobDefeated) this.field.addWreck(); // he fell after the last stop
-    this.calmGrob();
-    this.rocks.clear();
-    this.hazards.reset();
-    this.air = this.stats.value('air');
-    this.airless = 0;
+    this.goToStation();
+    this.resetAround({ ...this.pod.spot, air: this.stats.value('air'), airless: 0 });
     this.usedBay = null;
     this.away = false;
     this.furthest = 0;
-    this.goToStation();
+    this.takeSnapshot(); // for the map
+  }
+
+  private resetAround({ x, y, air, airless }: Omit<Here, 'field' | 'stats'>): void {
+    this.endFight();
+    this.calmGrob();
+    this.rocks.clear();
+    this.hazards.reset();
+    this.pod.returnTo({ x, y });
+    this.air = air;
+    this.airless = airless;
     this.cameras.main.centerOn(this.pod.cx, this.pod.cy);
     this.mode = 'play';
-    this.takeSnapshot(); // for the map
   }
 
   // Never roll back to a stop you couldn't leave: no fuel, and nothing to buy it with.

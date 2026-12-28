@@ -8,7 +8,9 @@ import { packSpace, unpackSpace, type SpaceState } from '../space/Field';
 // over: saving stays off until the player picks what to do (see backup.ts).
 
 export const SAVE_KEY = 'digdeep-save';
+export const SPOT_KEY = 'digdeep-spot'; // where the player left off since that save: see spot.ts
 const VERSION = 1;
+const MAX_ITEMS = MAX_ITEM_SLOTS * Math.max(...Object.values(ITEMS).map((i) => i.stack ?? 1));
 const WORLD_CELLS = WORLD.width * (WORLD.skyRows + WORLD.depth + 1); // as in World
 
 let savingOn = true;
@@ -55,7 +57,7 @@ export function parseSave(raw: string): SaveData | null {
     stats.hull = o.stats.hull;
     stats.cargo = ORES.map((_, i) => o.stats.cargo[i] ?? 0); // saves from before the sky ores have fewer
     stats.levels = { ...stats.levels, ...o.stats.levels };
-    stats.items = (Array.isArray(o.stats.items) ? o.stats.items : []).filter((k: string): k is ItemKey => k in ITEMS).slice(0, MAX_ITEM_SLOTS);
+    stats.items = (Array.isArray(o.stats.items) ? o.stats.items : []).filter((k: string): k is ItemKey => k in ITEMS).slice(0, MAX_ITEMS);
     const cells = fromBase64(o.cells);
     // An older world can have fewer rows, but only whole ones (see GameScene.create).
     const missing = WORLD_CELLS - cells.length;
@@ -66,22 +68,25 @@ export function parseSave(raw: string): SaveData | null {
   }
 }
 
+// Ready to turn into text, as kept in storage.
+export function packSave(data: SaveData): object {
+  const { money, deepest, fuel, hull, cargo, levels, items } = data.stats;
+  return {
+    v: VERSION,
+    seed: data.seed,
+    cells: toBase64(data.cells),
+    stats: { money, deepest, fuel, hull, cargo, levels, items },
+    col: data.col,
+    lair: true,
+    ...(data.space ? { space: packSpace(data.space), inSpace: data.inSpace === true } : {}),
+  };
+}
+
 export function writeSave(data: SaveData): void {
   if (!savingOn) return;
-  const { money, deepest, fuel, hull, cargo, levels, items } = data.stats;
   try {
-    localStorage.setItem(
-      SAVE_KEY,
-      JSON.stringify({
-        v: VERSION,
-        seed: data.seed,
-        cells: toBase64(data.cells),
-        stats: { money, deepest, fuel, hull, cargo, levels, items },
-        col: data.col,
-        lair: true,
-        ...(data.space ? { space: packSpace(data.space), inSpace: data.inSpace === true } : {}),
-      }),
-    );
+    localStorage.setItem(SAVE_KEY, JSON.stringify(packSave(data)));
+    localStorage.removeItem(SPOT_KEY); // it was from before this stop
   } catch {
     // storage full or blocked (e.g. private browsing): play on without saving
   }

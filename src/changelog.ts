@@ -9,6 +9,17 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: 12,
+    title: 'Tougher bosses',
+    notes: [
+      'Bosses hit harder, and your shield no longer stops Grob.',
+      'The way out shuts when a fight starts. It opens if you run out of dynamite.',
+      'Lose a boss fight and you can try again from the start of it. The boss gets back the health he had then.',
+      'Three sticks of dynamite fit in one item slot. Only one repair kit works per fight.',
+      'Close the game mid-trip and you carry on from where you left off.',
+    ],
+  },
+  {
     id: 11,
     title: 'iPhone fix',
     notes: [

@@ -67,6 +67,36 @@ export class SpacePod {
     this.stopDrill();
   }
 
+  // Where it was last clear of rock: mid-drill it's part way into a cell.
+  get spot(): { x: number; y: number } {
+    return this.drill ? { x: this.drill.fromX, y: this.drill.fromY } : { x: this.x, y: this.y };
+  }
+
+  // Back to a spot, at rest.
+  returnTo({ x, y }: { x: number; y: number }): void {
+    this.placeAt(x + this.w / 2, y + this.h / 2);
+  }
+
+  // Keeps it inside a circle (in tiles). Returns true if it ran into the edge.
+  keepWithin(mid: { x: number; y: number }, radius: number): boolean {
+    const [dx, dy] = [this.cx - mid.x * TILE, this.cy - mid.y * TILE];
+    const d = Math.hypot(dx, dy);
+    if (d <= radius * TILE) return false;
+    const [ux, uy] = [dx / d, dy / d];
+    const out = this.vx * ux + this.vy * uy;
+    if (this.drill) this.returnTo(this.spot);
+    else {
+      const back = d - radius * TILE;
+      const [x, y] = [this.x - ux * back, this.y - uy * back];
+      if (!this.overlapsSolid(x, y)) [this.x, this.y] = [x, y];
+      if (out > 0) {
+        this.vx -= out * ux;
+        this.vy -= out * uy;
+      }
+    }
+    return true;
+  }
+
   stopDrill(): void {
     this.drill = null;
     this.pushDir = null;

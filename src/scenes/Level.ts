@@ -8,6 +8,8 @@ export interface Level {
   resume(): void;
   startPlaying(): void;
   closeMenu(): void;
+  readonly canRetry: boolean; // the pod was lost in a boss fight, so it can go back to the start of it
+  retryFight(): void;
   continueAfterDeath(): void;
   launchRocket(): void;
 }

@@ -116,7 +116,7 @@ export class UIScene extends Phaser.Scene {
       delta / 1000,
     );
     this.showBossBar();
-    this.itemBar.update(stats.items, stats.itemSlots);
+    this.itemBar.update(stats.itemStacks, stats.itemSlots);
     this.scanArrows.update(space?.scan ?? []);
     this.markThreats(space?.threats ?? [], time);
     const critical = fuelState === 'critical' || space?.airState === 'critical';
@@ -279,7 +279,7 @@ export class UIScene extends Phaser.Scene {
         const price = s.itemPrice(key);
         const detail = `$${price.toLocaleString()}`;
         const { name, icon } = ITEMS[key];
-        const disabled = s.itemSlotsFull || price > s.money;
+        const disabled = !s.hasRoomFor(key) || price > s.money;
         const buy = () => s.buyItem(key) && track('item_bought', { item: key, price });
         return { label: name, detail, icon, disabled, onClick: () => (buy(), sound.coin(), refresh()) };
       });
@@ -288,7 +288,7 @@ export class UIScene extends Phaser.Scene {
         lines: [
           ['Hull', `${Math.ceil(s.hull)} / ${s.maxHull}`],
           ['Cash', `$${s.money.toLocaleString()}`],
-          ['Item slots', `${s.items.length} / ${s.itemSlots} used`],
+          ['Item slots', `${s.itemStacks.length} / ${s.itemSlots} used`],
         ],
         buttons: [fix, ...supplies, closeButton],
         onCancel: close,
@@ -351,7 +351,7 @@ export class UIScene extends Phaser.Scene {
     this.showPanel({
       title: TITLE,
       big: true,
-      lines: [resumed ? 'Welcome back.' : 'Dig for ore. Sell it. Go deeper.', ...(isSaving() ? [] : ["This world is from a link, so it won't be saved."])],
+      lines: [resumed ? (this.gameScene.midTrip ? "Welcome back. You're where you left off." : 'Welcome back.') : 'Dig for ore. Sell it. Go deeper.', ...(isSaving() ? [] : ["This world is from a link, so it won't be saved."])],
       buttons: [
         { label: resumed ? 'Continue' : 'Play', onClick: play },
         { label: 'How to play', onClick: () => this.showHowTo(back) },
@@ -543,9 +543,13 @@ export class UIScene extends Phaser.Scene {
     const back = () => this.showDeath(reason);
     this.showPanel({
       title: reason,
-      lines: [`Back to your last stop ${this.gameScene.space ? 'at the station' : 'on the surface'}. Anything mined since is lost.`],
+      lines: [
+        ...(game.canRetry ? ['Try the fight again with what you had when it began, or go home.'] : []),
+        `${game.canRetry ? 'Home is' : 'Back to'} your last stop ${this.gameScene.space ? 'at the station' : 'on the surface'}. Anything mined since is lost.`,
+      ],
       buttons: [
-        { label: 'Continue', onClick: () => (this.hidePanel(), game.continueAfterDeath()) },
+        ...(game.canRetry ? [{ label: 'Try again', onClick: () => (this.hidePanel(), game.retryFight()) }] : []),
+        { label: game.canRetry ? 'Go home' : 'Continue', onClick: () => (this.hidePanel(), game.continueAfterDeath()) },
         { label: 'New game', onClick: () => this.confirmNewGame(back) },
       ],
     });

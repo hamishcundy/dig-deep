@@ -95,6 +95,7 @@ export const WELL = {
 
 // Grob: a machine cube in deep space. Drill through his hull to the eye in the
 // middle and blow it up. Each hit throws the pod out and shields that side.
+// The shield upgrade doesn't stop his attacks: it made him harmless.
 export const GROB = {
   size: 11, // tiles each way
   core: 3, // the eye's housing, in the middle
@@ -104,19 +105,20 @@ export const GROB = {
   hitRange: 1.1, // tiles from the housing that dynamite still hurts him
   wakeRange: 15, // tiles from his middle
   sleepRange: 20,
+  lockRange: 19, // the pod can't get further than this from his middle until the fight ends
   fightZoom: 0.7, // the camera zooms out this much, so he and the space round him fit a phone
   frame: 0.5, // how far the camera looks from the pod towards him: 0.5 is halfway
-  crush: { after: 7, damage: 20 }, // seconds in his hull before the tunnel shuts
+  crush: { after: 7, damage: 30 }, // seconds in his hull before the tunnel shuts
   eject: { time: 0.22, out: 1.7, speed: 6 }, // thrown out: seconds, tiles clear of the hull, tiles/s after
   stun: 1.6, // seconds without attacks after a hit
-  shield: { reach: 0.55, damage: 8, knock: 8, again: 0.6 }, // touching a shielded side
+  shield: { reach: 0.55, damage: 12, knock: 8, again: 0.6 }, // touching a shielded side
   laser: {
     warning: 1.1, // seconds the thin line shows
     lock: 0.45, // seconds of that it follows the pod before it holds still
     lead: 0.25, // aims this many seconds ahead of the pod
     burn: 0.35, // seconds it fires
     width: 0.2, // tiles either side of the line
-    damage: 15,
+    damage: 22.5,
     length: 26, // tiles
   },
   gap: [2, 1.7, 1.5], // seconds between attacks at each mood: green, orange, red

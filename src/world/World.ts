@@ -27,6 +27,7 @@ export class World {
   readonly rows = WORLD.skyRows + WORLD.depth + 1; // +1 bedrock floor
   readonly cells: Uint8Array;
   readonly cavern: Cavern;
+  seal: Cavern | null = null; // a boss fight: a wall round this area, until it's over. Not in `cells`, so never saved
   ceilingRow: number; // the pod can't fly above this row until the sky opens
 
   constructor(readonly seed: number) {
@@ -40,13 +41,21 @@ export class World {
 
   // Outside the map counts as bedrock, so the edges, floor and sky ceiling are walls.
   get(col: number, row: number): number {
-    if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return Tile.Bedrock;
+    if (col < 0 || col >= this.cols || row < 0 || row >= this.rows || (this.seal && this.onSeal(col, row))) return Tile.Bedrock;
     return this.cells[row * this.cols + col];
   }
 
   set(col: number, row: number, tile: number): void {
     if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return;
     this.cells[row * this.cols + col] = tile;
+  }
+
+  // One tile thick, just outside the sealed area.
+  onSeal(col: number, row: number): boolean {
+    if (!this.seal) return false;
+    const { c0, c1, r0, r1 } = this.seal;
+    if (col < c0 - 1 || col > c1 + 1 || row < r0 - 1 || row > r1 + 1) return false;
+    return col < c0 || col > c1 || row < r0 || row > r1;
   }
 
   depthOf(row: number): number {

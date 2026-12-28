@@ -127,22 +127,25 @@ export interface ItemDef {
   price?: number; // fixed price; refills are priced from the pod's tank or hull instead
   auto?: boolean; // used by itself rather than by the player
   only?: 'earth' | 'space'; // sold in one place only
+  stack?: number; // how many fit in one slot; 1 if left out
 }
 export const ITEMS: Record<ItemKey, ItemDef> = {
   fuel: { name: 'Reserve fuel', icon: 'icon-fuel' }, // fills the tank
   repair: { name: 'Repair kit', icon: 'item-repair' }, // restores the hull
-  dynamite: { name: 'Dynamite', icon: 'item-dynamite', price: 250 }, // clears the tiles around the pod
+  dynamite: { name: 'Dynamite', icon: 'item-dynamite', price: 250, stack: 3 }, // clears the tiles around the pod
   teleport: { name: 'Teleport', icon: 'item-teleport', price: 1500 }, // back to the surface, or the station
   thrusters: { name: 'Landing thrusters', icon: 'item-thrusters', price: 120, auto: true, only: 'earth' }, // brakes one hard landing
   air: { name: 'Air canister', icon: 'icon-air', price: 5000, only: 'space' }, // fills the air tank
 };
 export const MAX_ITEM_SLOTS = UPGRADES.slots.values[UPGRADES.slots.values.length - 1];
 export const ITEM_REFILL_MARKUP = 5; // a refill costs this many times a full fill or repair at the surface
+// Repair kits that work in one boss fight. A few of them would outlast any boss.
+export const KITS_PER_FIGHT = 1;
 export const DYNAMITE_RADIUS = 1; // tiles each way from the pod: 1 clears 3x3
 
-// Earthquakes (after Motherload): a chance each time the pod leaves a building,
-// once the pod has been deep enough. There's no warning. The ground below the surface splits into thin
-// layers that each slide a tile left, right or not at all, breaking old shafts.
+// Boss damage: about four hits destroy the best pod a player can have by then
+// (hull 45 at Gorlab, 80 at Guams and Grob).
+
 // Gorlab: the creature asleep in a cavern at the bottom of every world. Entering
 // the cavern wakes it; enough dynamite blasts beside it win the game.
 export const GORLAB = {
@@ -152,11 +155,11 @@ export const GORLAB = {
   hitRange: 2, // tiles from its body that a blast still hurts it
   body: { width: 2.3, height: 3.3 }, // tiles; the part that hurts to touch and takes hits
   turnDelay: 1.5, // seconds the pod must stay behind it before it turns round
-  contactDps: 5, // hull per second while touching it
+  contactDps: 6.5, // hull per second while touching it
   // Fire breath: rears up (windup), then breathes a cone at where the pod was.
-  breath: { interval: 3.5, windup: 0.8, duration: 1.2, length: 7, halfAngle: 0.4, dps: 8 },
+  breath: { interval: 3.5, windup: 0.8, duration: 1.2, length: 7, halfAngle: 0.4, dps: 10.4 },
   // Tail swipe: hits a pod close behind it, along the floor, and knocks it away.
-  tail: { interval: 2.5, windup: 0.5, reach: 4, height: 2.5, damage: 10, knock: 12 },
+  tail: { interval: 2.5, windup: 0.5, reach: 4, height: 2.5, damage: 13, knock: 12 },
   reward: 500000,
 };
 
@@ -174,16 +177,19 @@ export const GUAMS = {
   speed: 7, // tiles/s flying; a maxed pod does 11 across, 14.8 up
   accel: 3, // how quickly he turns (1/s)
   attackGap: 2.2, // seconds between attacks
-  contactDps: 5, // hull per second while touching him
-  swoop: { windup: 0.5, speed: 16, damage: 15, knock: 10 },
+  contactDps: 7.5, // hull per second while touching him
+  swoop: { windup: 0.5, speed: 16, damage: 22.5, knock: 10 },
   // Rears up (windup, patch showing), then breathes a stream at the pod. It can
   // only aim forward and down, so tucked in under his chest is safe from it.
-  breath: { range: 7, windup: 1, duration: 1.5, length: 8, halfAngle: 0.35, dps: 10, maxDown: 0.8 },
+  breath: { range: 7, windup: 1, duration: 1.5, length: 8, halfAngle: 0.35, dps: 15, maxDown: 0.8 },
   reel: 2, // seconds stunned, patch showing, after a blast cloud goes off beside him
   reelRange: 1.5, // tiles from his body
   fightZoom: 0.8, // camera zooms out this much in his lair, so he fits on a phone
 };
 
+// Earthquakes (after Motherload): a chance each time the pod leaves a building,
+// once the pod has been deep enough. There's no warning. The ground below the surface splits into thin
+// layers that each slide a tile left, right or not at all, breaking old shafts.
 export const EARTHQUAKE = {
   chance: 1 / 40, // per building left
   minDepth: 100, // metres; first reaching this starts them, so brand new players learn the basics first

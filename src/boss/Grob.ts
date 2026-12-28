@@ -20,7 +20,7 @@ export interface Laser {
 }
 
 export interface GrobFrame {
-  damage: number; // before the shield upgrade
+  damage: number;
   reason: 'laser' | 'crush' | 'shield' | null;
   woke: boolean;
   slept: boolean;
@@ -83,7 +83,13 @@ export class Grob {
     return l.t >= (l.sweep ? GROB.sweep.warning : GROB.laser.warning);
   }
 
-  // After the pod is lost or leaves by teleport. His wounds stay.
+  // As he was when the fight began.
+  heal(hits: number, shielded: Side[]): void {
+    this.hits = hits;
+    this.shielded = [...shielded];
+  }
+
+  // After the pod is lost or leaves by teleport.
   calm(): { col: number; row: number }[] {
     this.awake = false;
     this.lasers = [];

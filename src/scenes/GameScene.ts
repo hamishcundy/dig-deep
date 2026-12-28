@@ -4,23 +4,25 @@ import { position, setStateSource, surfaceStop, track } from '../analytics';
 import { Gorlab } from '../boss/Gorlab';
 import { Guams, type GuamsBlast } from '../boss/Guams';
 import { LINES, SPEECH_COLOR, TIP_COLOR, TIPS } from '../boss/guamsLines';
-import { BUILDINGS, DYNAMITE_RADIUS, EARTHQUAKE, FALL, FUEL, GORLAB, GUAMS, METRES_PER_TILE, ORES, PHYSICS, ROCKET_PAD, SKY, SPAWN_COL, TILE, VIEW, WORLD, type BuildingDef, type ItemKey } from '../config';
+import { BUILDINGS, DYNAMITE_RADIUS, EARTHQUAKE, FALL, FUEL, GORLAB, GUAMS, KITS_PER_FIGHT, METRES_PER_TILE, ORES, PHYSICS, ROCKET_PAD, SKY, SPAWN_COL, TILE, VIEW, WORLD, type BuildingDef, type ItemKey } from '../config';
 import { PodStats } from '../game/PodStats';
 import { keepLastGood, replaceGame } from '../game/backup';
 import { loadProgress, saveProgress, type Progress } from '../game/progress';
 import { refill } from '../game/refill';
-import { isSaving, loadSave, stopSaving, writeSave } from '../game/save';
+import { isSaving, loadSave, stopSaving, writeSave, type SaveData } from '../game/save';
+import { clearSpot, loadSpot, writeSpot, type Spot } from '../game/spot';
 import { Controls } from '../input/Controls';
 import { Pod, type DugTile, type Stick } from '../pod/Pod';
 import { blastOff } from '../space/blastOff';
 import type { SpaceState } from '../space/Field';
 import { makeRocket } from '../space/spaceArt';
-import { World } from '../world/World';
+import { World, type Cavern } from '../world/World';
 import { Tile, isDrillable, isOre, isSky, isSolid, oreIndex } from '../world/tiles';
 import { Darkness } from './Darkness';
 import { GorlabView } from './GorlabView';
 import { GuamsView } from './GuamsView';
 import type { Alarm, Level } from './Level';
+import { LockView } from './LockView';
 import { PodView } from './PodView';
 import { SkyEffects } from './SkyEffects';
 import type { SpaceScene } from './SpaceScene';
@@ -39,6 +41,15 @@ interface Snapshot {
   cells: Uint8Array;
   stats: PodStats;
   col: number;
+}
+
+// A boss fight, from when the pod is in with him until it's over or the pod gets out.
+interface Fight {
+  boss: 'gorlab' | 'guams';
+  hits: number; // his wounds when it began: losing the pod puts them back
+  door: Snapshot & { x: number; y: number }; // the pod when it began, for trying again
+  wall: LockView | null; // shuts the way out; null once the dynamite has run out
+  kits: number; // repair kits used
 }
 
 export class GameScene extends Phaser.Scene implements Level {
@@ -72,6 +83,8 @@ export class GameScene extends Phaser.Scene implements Level {
   private wentUnderground = false; // left the surface (down, or up into the sky) since the last stop, for counting trips
   private hurtFxAt = 0; // last time damage flashed and clanked, so steady burns don't spam
   private sky!: SkyEffects;
+  private fight: Fight | null = null;
+  midTrip = false; // this session began where the player left off, not at a stop
 
   constructor() {
     super('game');
@@ -90,12 +103,10 @@ export class GameScene extends Phaser.Scene implements Level {
     // A save from before the sky opened up has fewer rows: its cells line up with the
     // bottom of the world, and the new sky stays as generated.
     const resumed = save !== null;
-    if (resumed) {
-      this.world.cells.set(save.cells, this.world.cells.length - save.cells.length);
-      this.world.carveCavern(); // saves from before Gorlab's cavern existed
-      if (!save.lair) this.world.buildLair(); // saves from before Guams' lair: those rows were empty
-    }
+    if (resumed) this.loadCells(save);
+    const spot = resumed ? loadSpot(save) : null;
     this.progress = loadProgress(this.world.seed);
+    if (spot?.wounds) Object.assign(this.progress, spot.wounds);
     if (DEV_SPACE) this.progress.gorlabDefeated = this.progress.guamsDefeated = true;
     if (this.progress.gorlabDefeated) this.world.openSky();
     if (this.progress.guamsDefeated) this.world.addRocketPad();
@@ -136,9 +147,10 @@ export class GameScene extends Phaser.Scene implements Level {
       exploded: (x, y) => this.onCloudBlast(x, y),
     });
     if (resumed) keepLastGood(); // it opened, so keep a copy before saving over it
-    const inSpace = save?.inSpace === true;
-    if (inSpace) this.snapshot = this.surfaceNow(); // stored when the pod next stops
+    if (save?.inSpace) this.snapshot = this.here(); // stored when the pod next stops
     else this.takeSnapshot();
+    const inSpace = (spot?.data ?? save)?.inSpace === true;
+    if (spot) this.returnToSpot(spot);
 
     const cam = this.cameras.main;
     this.fitCameraBounds();
@@ -151,13 +163,55 @@ export class GameScene extends Phaser.Scene implements Level {
     this.ui.events.once('create', () => {
       this.controls = new Controls(this, this.ui.joystick);
       if (failed) this.ui.showSaveProblem();
-      else if (inSpace || DEV_GROB) this.goToSpace(true); // it shows the title once it's ready
+      else if (inSpace || DEV_GROB) this.goToSpace(true, spot); // it shows the title once it's ready
       else this.ui.showTitle(resumed);
     });
-    this.game.events.on(Phaser.Core.Events.HIDDEN, () => (this.space ?? this).pause()); // e.g. switching apps on a phone
+    // Switching apps on a phone, or closing the game.
+    this.game.events.on(Phaser.Core.Events.HIDDEN, () => {
+      const level = this.space ?? this;
+      level.pause();
+      level.keepSpot();
+    });
+    window.addEventListener('pagehide', () => (this.space ?? this).keepSpot());
     const kept = isSaving(); // now, since starting a new game turns saving off just before the reload
     setStateSource(() => ({ stats: this.stats, progress: this.progress, screen: this.space ? this.space.mode : this.mode, area: this.space && this.space.area, beenToSpace: this.spaceState !== null, kept }));
-    track('session_start', { resumed, seeded: urlSeed !== null, ...(failed ? { save_failed: true } : {}) });
+    track('session_start', { resumed, seeded: urlSeed !== null, mid_trip: this.midTrip, ...(failed ? { save_failed: true } : {}) });
+  }
+
+  private loadCells({ cells, lair }: SaveData): void {
+    this.world.cells.set(cells, this.world.cells.length - cells.length);
+    this.world.carveCavern(); // saves from before Gorlab's cavern existed
+    if (!lair) this.world.buildLair(); // saves from before Guams' lair: those rows were empty
+  }
+
+  // Carry on from where the player left off. The last stop stays what a lost pod rolls back to.
+  private returnToSpot(spot: Spot): void {
+    this.midTrip = true;
+    this.stats = spot.data.stats;
+    this.stats.skyOpen = this.progress.gorlabDefeated;
+    if (!spot.data.inSpace) {
+      this.loadCells(spot.data);
+      if (this.rocket) this.world.addRocketPad();
+      this.terrain.redrawAll();
+      this.pod.returnTo(spot);
+      this.usedPad = this.padAt(this.pod.col);
+      this.wasAtSurface = false;
+    }
+    writeSpot(spot); // loading rewrote the save it belongs to
+  }
+
+  // Remember this spot, in case the game doesn't come back from being put away.
+  // Mid-fight that's the start of the fight, since a boss's moves aren't kept.
+  keepSpot(): void {
+    if (this.mode !== 'play' && this.mode !== 'menu') return;
+    const { fight, world, pod, progress } = this;
+    const { cells, stats, col, x, y } = fight?.door ?? { ...this.here(), ...pod.spot };
+    writeSpot({
+      data: { seed: world.seed, cells, stats, col, space: this.spaceState, inSpace: false },
+      x,
+      y,
+      ...(fight ? { wounds: fight.boss === 'gorlab' ? { gorlabHits: fight.hits } : { guamsHits: fight.hits, guamsAwake: progress.guamsAwake } } : {}),
+    });
   }
 
   // The camera stops at the pod's ceiling, so the closed-off sky can't be seen.
@@ -196,6 +250,7 @@ export class GameScene extends Phaser.Scene implements Level {
     this.terrain.updateSparkles(dt, this.cameras.main.worldView);
     this.gorlabView?.update(dt);
     this.guamsView?.update(dt);
+    this.fight?.wall?.update(dt);
     this.easeZoom(dt);
     this.sky.draw(dt, this.cameras.main.worldView);
     this.surface.update(dt);
@@ -220,6 +275,7 @@ export class GameScene extends Phaser.Scene implements Level {
     position(world.seed, world.depthOf(pod.row) * METRES_PER_TILE);
     this.progress.playTime += dt;
     if (pod.row >= world.surfaceRow || pod.row < world.surfaceRow - SKY.lockedRows) this.wentUnderground = true;
+    this.updateFight();
     if (this.gorlab && this.updateGorlab(dt)) return; // destroyed by it
     if (this.guams && this.updateGuams(dt)) return; // destroyed by him
     if (pod.poked) this.sky.light(pod.poked.col, pod.poked.row);
@@ -330,6 +386,86 @@ export class GameScene extends Phaser.Scene implements Level {
     return true;
   }
 
+  // --- Boss fights ---
+
+  // Where each boss fights, in tiles.
+  private arena(boss: Fight['boss']): Cavern {
+    return boss === 'gorlab' ? this.world.cavern : { c0: 0, c1: this.world.cols - 1, r0: 0, r1: GUAMS.arenaRows - 1 };
+  }
+
+  // Once the pod is all the way in with a boss that's awake, the way out shuts. It
+  // opens again if the dynamite runs out, since then the fight can't be won.
+  private updateFight(): void {
+    const { pod, stats, fight, gorlab, guams } = this;
+    const armed = stats.items.includes('dynamite');
+    if (!fight) {
+      const boss = armed && (gorlab?.state === 'awake' && this.within('gorlab') ? 'gorlab' : guams?.awake && this.within('guams') ? 'guams' : null);
+      if (boss) this.startFight(boss);
+      return;
+    }
+    if (fight.wall && !armed) {
+      this.openWay();
+      this.time.delayedCall(1200, () => this.fight === fight && this.mode === 'play' && this.ui.toast('No dynamite. The exit is open', 0xffc531, 3000));
+    }
+    const { c0, c1, r0, r1 } = this.arena(fight.boss);
+    const [x, y] = [(pod.x + pod.w / 2) / TILE, (pod.y + pod.h / 2) / TILE];
+    if (!fight.wall && (x < c0 || x > c1 + 1 || y < r0 || y > r1 + 1)) this.fight = null; // out alive: his wounds stay
+  }
+
+  private within(boss: Fight['boss']): boolean {
+    const { pod } = this;
+    const { c0, c1, r0, r1 } = this.arena(boss);
+    return pod.x >= c0 * TILE && pod.x + pod.w <= (c1 + 1) * TILE && pod.y >= r0 * TILE && pod.y + pod.h <= (r1 + 1) * TILE;
+  }
+
+  private startFight(boss: Fight['boss']): void {
+    const { world } = this;
+    const wall = new LockView(this, boss);
+    const { c0, c1, r0, r1 } = (world.seal = this.arena(boss));
+    const cells: [number, number][] = [];
+    for (let r = r0 - 1; r <= r1 + 1; r++) for (let c = c0 - 1; c <= c1 + 1; c++) if (c >= 0 && c < world.cols && r >= 0 && r < world.rows - 1 && world.onSeal(c, r)) cells.push([c, r]);
+    wall.drawCells(cells);
+    const fight: Fight = { boss, hits: this[boss]!.hits, door: { ...this.here(), ...this.pod.spot }, wall, kits: 0 };
+    this.fight = fight;
+    sound.slam();
+    this.time.delayedCall(2100, () => this.fight === fight && fight.wall && this.mode === 'play' && this.ui.toast('The way out is shut', 0xff8a3b, 2000));
+  }
+
+  private openWay(): void {
+    this.world.seal = null;
+    this.fight?.wall?.destroy();
+    if (this.fight) this.fight.wall = null;
+  }
+
+  private endFight(): void {
+    this.openWay();
+    this.fight = null;
+  }
+
+  // The pod is lost: his wounds go back to what they were, or players could win by losing.
+  private loseFight(): void {
+    const { fight, progress } = this;
+    if (!fight) return;
+    const boss = this[fight.boss];
+    if (boss) boss.hits = fight.hits;
+    progress[fight.boss === 'gorlab' ? 'gorlabHits' : 'guamsHits'] = fight.hits;
+  }
+
+  get canRetry(): boolean {
+    return this.fight !== null;
+  }
+
+  // Back to the start of the fight, with everything the pod had then.
+  retryFight(): void {
+    const { boss, door } = this.fight!;
+    track('boss_retry', { boss });
+    this.rollBack(door);
+    this.pod.returnTo(door);
+    this.usedPad = null;
+    this.wasAtSurface = false;
+    this.wentUnderground = true;
+  }
+
   // Returns true if Gorlab destroyed the pod.
   private updateGorlab(dt: number): boolean {
     const frame = this.gorlab!.update(dt, this.pod);
@@ -358,6 +494,7 @@ export class GameScene extends Phaser.Scene implements Level {
       this.ui.toast(`Gorlab hit! ${g.hits} of ${GORLAB.hits}`, 0xffb43b, 1500);
     } else {
       this.progress.gorlabDefeated = true;
+      this.endFight();
       this.gorlabView!.defeat();
       sound.gorlabDefeat();
       this.cameras.main.shake(2000, 0.015);
@@ -425,6 +562,7 @@ export class GameScene extends Phaser.Scene implements Level {
       this.ui.say(LINES.hit[(g.hits - 1) % LINES.hit.length], SPEECH_COLOR);
     } else {
       this.progress.guamsDefeated = true;
+      this.endFight();
       this.guamsView!.defeat();
       this.guams = null;
       this.inLair = false;
@@ -517,10 +655,10 @@ export class GameScene extends Phaser.Scene implements Level {
   // Use the item in a slot (from the item bar or keys 1-3). An item that can't do
   // anything right now is kept.
   useItem(slot: number): void {
-    const key = this.stats.items[slot];
+    const key = this.stats.itemStacks[slot]?.key;
     if (this.mode !== 'play' || !key) return;
     if (this.applyItem(key)) {
-      this.stats.items.splice(slot, 1);
+      this.stats.takeItem(key);
       track('item_used', { item: key });
     }
   }
@@ -530,8 +668,12 @@ export class GameScene extends Phaser.Scene implements Level {
     switch (key) {
       case 'fuel':
       case 'repair': {
+        const { fight } = this;
+        if (key === 'repair' && fight && fight.kits >= KITS_PER_FIGHT) return this.refuse('One repair kit per fight');
         const refused = refill(stats, key);
-        return refused === null || this.refuse(refused);
+        if (refused !== null) return this.refuse(refused);
+        if (key === 'repair' && fight) fight.kits++;
+        return true;
       }
       case 'air':
         return this.refuse('Only needed in space');
@@ -539,6 +681,7 @@ export class GameScene extends Phaser.Scene implements Level {
         this.blast();
         return true;
       case 'teleport':
+        if (this.fight?.wall) return this.refuse("Teleport won't work here");
         if (pod.row < world.surfaceRow && pod.row >= world.surfaceRow - SKY.lockedRows) return this.refuse('Already at the surface');
         this.teleportHome();
         return true;
@@ -664,6 +807,8 @@ export class GameScene extends Phaser.Scene implements Level {
 
   private die(reason: string): void {
     this.mode = 'dead';
+    this.loseFight();
+    clearSpot();
     this.countDeath(reason);
     this.pod.thrusting = false;
     this.cameras.main.shake(300, 0.012);
@@ -679,17 +824,22 @@ export class GameScene extends Phaser.Scene implements Level {
   }
 
   continueAfterDeath(): void {
-    const { world, snapshot } = this;
-    world.cells.set(snapshot.cells);
-    if (this.rocket) world.addRocketPad(); // it may have landed since the last stop
-    this.terrain.redrawAll();
-    this.stats = snapshot.stats.clone();
-    this.pod.placeAt(snapshot.col, world.surfaceRow - 1);
+    const { snapshot } = this;
+    this.rollBack(snapshot);
+    this.pod.placeAt(snapshot.col, this.world.surfaceRow - 1);
     this.wasAtSurface = true;
     this.usedPad = this.padAt(snapshot.col);
     this.wentUnderground = false;
-    this.gorlab?.sleep(); // its wounds stay
-    this.guams?.reset(); // so do his, and he stays awake
+  }
+
+  private rollBack({ cells, stats }: Snapshot): void {
+    this.endFight();
+    this.world.cells.set(cells);
+    if (this.rocket) this.world.addRocketPad(); // it may have landed since the last stop
+    this.terrain.redrawAll();
+    this.stats = stats.clone();
+    this.gorlab?.sleep();
+    this.guams?.reset(); // he stays awake
     this.sky.reset();
     this.mode = 'play';
   }
@@ -711,11 +861,11 @@ export class GameScene extends Phaser.Scene implements Level {
 
   private takeSnapshot(): void {
     if (this.stats.fuel < FUEL.minSnapshot) return; // never roll back to a spot you can't leave
-    this.snapshot = this.surfaceNow();
+    this.snapshot = this.here();
     this.write(false);
   }
 
-  private surfaceNow(): Snapshot {
+  private here(): Snapshot {
     return { cells: this.world.cells.slice(), stats: this.stats.clone(), col: this.pod.col };
   }
 
@@ -746,12 +896,12 @@ export class GameScene extends Phaser.Scene implements Level {
     track('space_launch', { first: !this.spaceState });
     this.mode = 'menu';
     this.podView.sprite.setVisible(false);
-    blastOff(this, this.rocket!, () => this.goToSpace(false));
+    blastOff(this, this.rocket!, () => this.goToSpace(false, null));
   }
 
   // This scene sleeps while the pod is in space. The space scene shares its stats and save.
-  private goToSpace(onTitle: boolean): void {
-    this.scene.launch('space', { onTitle });
+  private goToSpace(onTitle: boolean, spot: Spot | null): void {
+    this.scene.launch('space', { onTitle, spot });
     this.scene.sleep();
   }
 

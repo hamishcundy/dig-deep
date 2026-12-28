@@ -1,5 +1,10 @@
 import { BASE_LEVELS, ECONOMY, FALL, ITEM_REFILL_MARKUP, ITEMS, ORES, PHYSICS, SKY, UPGRADE_PRICES, UPGRADES, type ItemKey, type UpgradeKey } from '../config';
 
+export interface ItemStack {
+  key: ItemKey;
+  count: number;
+}
+
 // Money, fuel, hull, cargo, items and upgrade levels, plus the surface services that change them.
 export class PodStats {
   levels: Record<UpgradeKey, number> = { drill: 0, hull: 0, engine: 0, fuel: 0, cargo: 0, slots: 0, padding: 0, air: 0, shield: 0, scanner: 0 };
@@ -9,7 +14,7 @@ export class PodStats {
   fuel = this.value('fuel');
   hull = this.value('hull');
   cargo: number[] = ORES.map(() => 0); // count per ore
-  items: ItemKey[] = []; // one per slot, in the order bought
+  items: ItemKey[] = []; // in the order bought; see itemStacks for how they fill the slots
 
   value(key: UpgradeKey, level = this.levels[key]): number {
     return UPGRADES[key].values[level];
@@ -118,14 +123,32 @@ export class PodStats {
     return this.value('slots');
   }
 
-  // An older save can hold more items than slots; they stay until used.
-  get itemSlotsFull(): boolean {
-    return this.items.length >= this.itemSlots;
+  // What each slot holds. Some items share a slot, up to ITEMS[key].stack of them.
+  get itemStacks(): ItemStack[] {
+    const stacks: ItemStack[] = [];
+    for (const key of this.items) {
+      const open = stacks.find((s) => s.key === key && s.count < (ITEMS[key].stack ?? 1));
+      if (open) open.count++;
+      else stacks.push({ key, count: 1 });
+    }
+    return stacks;
+  }
+
+  // Room for one more. An older save can hold more items than slots; they stay until used.
+  hasRoomFor(key: ItemKey): boolean {
+    const stacks = this.itemStacks;
+    return stacks.length < this.itemSlots || stacks.some((s) => s.key === key && s.count < (ITEMS[key].stack ?? 1));
+  }
+
+  // The last of its kind goes, so the slots keep their order.
+  takeItem(key: ItemKey): void {
+    const i = this.items.lastIndexOf(key);
+    if (i >= 0) this.items.splice(i, 1);
   }
 
   buyItem(key: ItemKey): boolean {
     const price = this.itemPrice(key);
-    if (this.itemSlotsFull || price > this.money) return false;
+    if (!this.hasRoomFor(key) || price > this.money) return false;
     this.money -= price;
     this.items.push(key);
     return true;
